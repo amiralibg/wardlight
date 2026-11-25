@@ -1,0 +1,95 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Direction B: Sigil</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  /* Every item is a charm: a shield sigil generated from its id, cards with
+     chamfered "plaque" corners, ornament dividers. Deep ink-blue night. */
+  :root { --bg: #0A0D1A; --pane: #080B16; --card: #10152A; --raised: #151B34; --field: #0C1022; --line: rgba(174,187,255,.09); --line2: rgba(174,187,255,.16); --text2: #A3ACD0; --text3: #7D86AD; }
+  .plaque { background: var(--card); clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px); }
+  .plaque-line { background: var(--line2); padding: 1px; clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px); }
+  .plaque-line > .plaque { height: 100%; }
+  .orn { display: flex; align-items: center; gap: 10px; font: 600 10.5px var(--mono); letter-spacing: .14em; color: var(--text3); text-transform: uppercase; margin: 4px 0; }
+  .orn::before, .orn::after { content: ""; height: 1px; flex: 1; background: var(--line2); }
+  .orn b { width: 6px; height: 6px; background: var(--core); transform: rotate(45deg); }
+  .sig { width: 34px; height: 38px; flex: none; }
+  .item.on { background: rgba(174,187,255,.08); box-shadow: inset 0 0 0 1px var(--line2); }
+  .d-top { display: flex; gap: 22px; align-items: center; }
+  .d-top .sig { width: 84px; height: 94px; }
+  .d-top h1 { font-size: 32px; font-weight: 600; letter-spacing: -.04em; line-height: 1.1; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .cell { padding: 14px 16px; display: grid; gap: 4px; }
+  .cell .lbl { font: 600 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text3); display: flex; align-items: center; gap: 8px; }
+  .cell .lbl .acts { margin-left: auto; display: flex; gap: 0; color: var(--text2); }
+  .cell .v { font-size: 15px; }
+  .shields { display: flex; gap: 4px; margin-top: 4px; }
+  .shields svg { width: 14px; height: 16px; }
+  .code { font: 600 34px var(--mono); letter-spacing: .08em; color: var(--text); }
+  .code span { color: var(--core); }
+  .notch { height: 4px; display: flex; gap: 3px; margin-top: 8px; }
+  .notch i { flex: 1; background: var(--core); } .notch i.off { background: var(--line2); }
+</style></head>
+<body><div class="win">
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>⌘K</kbd></div>
+    <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Warded · 9 min</span><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav on"><i data-i="key"></i><span>Passwords</span><em class="count">128</em></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><em class="count">6</em></div>
+      <div class="nav"><i data-i="server"></i><span>SSH Hosts</span><em class="count">14</em></div>
+      <div class="nav"><i data-i="archive"></i><span>Backups</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span></div>
+      <h6>Folders</h6>
+      <div class="sub"><i data-i="folder" data-size="14"></i>Work<em class="count">41</em></div><div class="sub"><i data-i="folder" data-size="14"></i>Personal<em class="count">52</em></div><div class="sub"><i data-i="folder" data-size="14"></i>Finance<em class="count">11</em></div>
+    </nav>
+    <section class="list">
+      <div class="list-h"><div class="row-h"><h2>Passwords</h2><button class="btn" style="margin-left:auto"><i data-i="plus" data-size="14"></i>New</button></div>
+        <div class="field"><i data-i="search" data-size="14"></i>Search title, user, URL, tag<kbd>⌘F</kbd></div></div>
+      <div class="items" id="items"></div>
+    </section>
+    <section class="detail" style="gap:14px">
+      <div class="d-top"><span class="sig" data-sig="GitHub"></span><div><div class="orn" style="justify-content:flex-start"><b></b>Work · favorite</div><h1>GitHub</h1><div class="muted">octo-dev · github.com</div></div>
+        <div style="margin-left:auto;display:flex;gap:6px;align-self:flex-start"><button class="btn"><i data-i="edit" data-size="14"></i>Edit</button></div></div>
+      <div class="orn"><b></b>Secrets<b></b></div>
+      <div class="grid2">
+        <div class="plaque-line"><div class="plaque cell"><div class="lbl">Password<span class="acts"><button class="iconbtn"><i data-i="eye" data-size="15"></i></button><button class="iconbtn"><i data-i="copy" data-size="15"></i></button></span></div><div class="v dots">••••••••••••••••••••</div>
+          <div class="shields" id="shields"></div></div></div>
+        <div class="plaque-line"><div class="plaque cell"><div class="lbl">One-time code<span class="acts"><button class="iconbtn"><i data-i="copy" data-size="15"></i></button></span></div><div class="code">481<span>·</span>207</div>
+          <div class="notch" id="notch"></div></div></div>
+      </div>
+      <div class="orn"><b></b>Details<b></b></div>
+      <div class="plaque-line"><div class="plaque" style="padding:4px 0">
+        <div class="f" style="border:0"><div class="grow"><div class="lbl">Username</div><div class="val">octo-dev</div></div><div class="acts"><button class="iconbtn"><i data-i="copy"></i></button></div></div>
+        <div class="f"><div class="grow"><div class="lbl">Website</div><div class="val" style="color:var(--accent)">https://github.com/login</div></div><div class="acts"><button class="iconbtn"><i data-i="ext"></i></button></div></div>
+        <div class="f"><div class="grow"><div class="lbl">Notes</div><div class="val muted" style="font-size:13px">Recovery codes are in the safe, envelope 3.</div></div></div>
+      </div></div>
+    </section>
+  </div>
+</div>
+<script>
+// Deterministic ward sigils: a shield whose inner pattern comes from a hash of the item id.
+const COLORS = ['#AEBBFF', '#7DD3C0', '#FFB547', '#F9A8D4', '#C4B5FD', '#93C5FD', '#FCA5A5', '#A7F3D0'];
+const SHIELD = 'M32 4 C40 8 48 9.5 56 10 V30 C56 46 46 56 32 62 C18 56 8 46 8 30 V10 C16 9.5 24 8 32 4 Z';
+function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function sigil(name) {
+  const h = hash(name), c = COLORS[h % 8], ink = '#0A0D1A', p = (h >>> 3) % 5, id = 'c' + h;
+  let inner = '';
+  if (p === 0) for (let i = 0; i < 4; i++) inner += `<rect x="8" y="${16 + i * 11}" width="48" height="5" fill="${ink}" opacity=".55"/>`;
+  if (p === 1) for (let i = 0; i < 3; i++) inner += `<path d="M14 ${22 + i * 12} L32 ${32 + i * 12} L50 ${22 + i * 12}" stroke="${ink}" stroke-width="4.5" fill="none" opacity=".55"/>`;
+  if (p === 2) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if ((h >>> (x + y * 4)) & 1) inner += `<circle cx="${17 + x * 10}" cy="${20 + y * 10}" r="3.2" fill="${ink}" opacity=".6"/>`;
+  if (p === 3) inner = `<rect x="32" y="0" width="32" height="64" fill="${ink}" opacity=".35"/><circle cx="32" cy="30" r="9" fill="${ink}" opacity=".6"/>`;
+  if (p === 4) inner = `<circle cx="32" cy="30" r="15" fill="none" stroke="${ink}" stroke-width="4.5" opacity=".55"/><path d="M32 15 V45 M17 30 H47" stroke="${ink}" stroke-width="4.5" opacity=".55"/>`;
+  return `<svg viewBox="0 0 64 66" class="sig"><defs><clipPath id="${id}"><path d="${SHIELD}"/></clipPath></defs><path d="${SHIELD}" fill="${c}"/><g clip-path="url(#${id})">${inner}</g></svg>`;
+}
+const ITEMS = [['GitHub','octo-dev',1],['Proton Mail','sam@proton.me'],['AWS root account','ops@northwind.dev'],['Bank of Example','sam.rivera'],['Figma','sam@northwind.dev'],['Hetzner Cloud','northwind-ops'],['Linear','sam@northwind.dev'],['Namecheap','northwind'],['Office Wi-Fi','northwind-5g']];
+addEventListener('DOMContentLoaded', () => {
+  document.getElementById('items').innerHTML = ITEMS.map(([t, s, on]) => `<div class="item${on ? ' on' : ''}">${sigil(t)}<div style="min-width:0"><div class="t">${t}</div><div class="s">${s}</div></div></div>`).join('');
+  document.querySelectorAll('[data-sig]').forEach(el => el.outerHTML = sigil(el.dataset.sig));
+  const sh = '<svg viewBox="0 0 64 66"><path d="' + SHIELD + '" fill="F"/></svg>';
+  document.getElementById('shields').innerHTML = [1,1,1,1].map(() => sh.replace('F', '#4ADE80')).join('') + '<span class="faint" style="font-size:12px;margin-left:6px">Very strong · 124 bits</span>';
+  document.getElementById('notch').innerHTML = Array.from({length: 30}, (_, i) => `<i class="${i < 18 ? '' : 'off'}"></i>`).join('');
+});
+</script>
+</body></html>

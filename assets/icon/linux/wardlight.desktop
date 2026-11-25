@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wardlight
+GenericName=Password Manager
+Comment=Passwords, one-time codes and SSH keys in one encrypted vault
+Exec=wardlight %F
+Icon=wardlight
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;vault;ssh;totp;2fa;keys;
+StartupWMClass=wardlight
+MimeType=application/x-wardlight-backup;

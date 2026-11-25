@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight: Backups</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  .main { flex: 1; display: flex; min-width: 0; }
+  .col { width: 320px; flex: none; border-right: 1px solid var(--line); padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .drop { border: 1.5px dashed var(--line2); border-radius: 14px; padding: 18px; text-align: center; display: grid; gap: 6px; justify-items: center; color: var(--text2); }
+  .drop .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--sel); color: var(--accent); display: grid; place-items: center; }
+  .bk { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; }
+  .bk.on { background: var(--sel); box-shadow: inset 0 0 0 1px var(--sel-line); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .win-badge { font: 600 10.5px Geist; padding: 2px 7px; border-radius: 5px; }
+</style></head>
+<body><div class="win">
+  <div class="tb">
+    <div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>⌘K</kbd></div>
+    <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked · locks in 9 min</span><button class="iconbtn"><i data-i="lock"></i></button></div>
+  </div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav"><i data-i="key"></i><span>Passwords</span><em class="count">128</em></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><em class="count">6</em></div>
+      <div class="nav"><i data-i="server"></i><span>SSH Hosts</span><em class="count">14</em></div>
+      <div class="nav on"><i data-i="archive"></i><span>Backups</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span></div>
+      <div class="foot"><span><b>Saved</b> 2 min ago</span><span><b>Backup</b> today, 09:12</span></div>
+    </nav>
+    <div class="main">
+      <div class="col">
+        <div class="row-h"><h2>Backups</h2></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn" style="justify-content:center"><i data-i="upload" data-size="14"></i>Export…</button><button class="btn" style="justify-content:center"><i data-i="download" data-size="14"></i>Import…</button></div>
+        <div class="drop"><span class="ic"><i data-i="file" data-size="18"></i></span><div style="font-weight:500;color:var(--text)">Drop a backup here</div><div class="faint" style="font-size:12px">.wardlight, Bitwarden .json or .csv</div></div>
+        <div class="card" style="padding:12px 14px;display:grid;gap:6px">
+          <div style="display:flex;align-items:center;gap:8px;font-weight:500"><i data-i="clock" data-size="14"></i>Automatic backups<span class="sw" style="margin-left:auto"></span></div>
+          <div class="faint" style="font-size:12px">Daily to <span class="mono">~/Documents/Wardlight Backups</span>, keeping the last 10. Opens with your master password.</div>
+        </div>
+        <div class="group-label" style="padding-left:2px">Recent</div>
+        <div class="bk"><i data-i="archive" data-size="14"></i><div><div>Today, 09:12</div><div class="faint">auto · 148 items</div></div></div>
+        <div class="bk on"><i data-i="file" data-size="14"></i><div><div>laptop-old.wardlight</div><div class="faint">importing…</div></div></div>
+        <div class="bk"><i data-i="archive" data-size="14"></i><div><div>Yesterday, 09:10</div><div class="faint">auto · 146 items</div></div></div>
+      </div>
+      <section class="detail" style="padding:22px 28px">
+        <div class="steps"><span class="s done"><em>✓</em>Choose file</span><span class="sep"></span><span class="s done"><em>✓</em>Backup password</span><span class="sep"></span><span class="s cur"><em>3</em>Review</span></div>
+        <div class="card" style="display:flex;align-items:center;gap:12px;padding:12px 14px"><span class="mono-tile" style="background:var(--sel);color:var(--accent)"><i data-i="file"></i></span><div><div style="font-weight:500">laptop-old.wardlight</div><div class="faint" style="font-size:12px">Created Nov 20, 2026 · Wardlight 0.1.0 · 131 passwords, 4 SSH keys, 9 hosts</div></div><span class="badge ok" style="margin-left:auto">VERIFIED</span></div>
+        <div class="stats">
+          <div class="card stat"><div class="n">12</div><div class="l"><i style="background:var(--ok)"></i>New</div></div>
+          <div class="card stat"><div class="n">4</div><div class="l"><i style="background:var(--core)"></i>Changed</div></div>
+          <div class="card stat"><div class="n">128</div><div class="l"><i style="background:var(--text3)"></i>Identical</div></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px"><div class="seg"><span class="on">Merge · newest wins</span><span>Replace my vault</span></div><span class="faint" style="font-size:12px">Nothing is deleted. Older passwords go to history.</span></div>
+        <div class="card">
+          <table>
+            <tr><th>Changed item</th><th>Kind</th><th>Here</th><th>In backup</th><th>Keeps</th></tr>
+            <tr><td>GitHub</td><td class="muted">Password</td><td class="muted">2 days ago</td><td class="muted">Nov 20</td><td><span class="win-badge badge">THIS VAULT</span></td></tr>
+            <tr><td>Hetzner Cloud</td><td class="muted">Password</td><td class="muted">Oct 2</td><td class="muted">Nov 19</td><td><span class="win-badge badge core">BACKUP</span></td></tr>
+            <tr><td>prod-db</td><td class="muted">SSH host</td><td class="muted">Sep 14</td><td class="muted">Nov 18</td><td><span class="win-badge badge core">BACKUP</span></td></tr>
+            <tr><td>Office Wi-Fi</td><td class="muted">Password</td><td class="muted">Nov 21</td><td class="muted">Nov 3</td><td><span class="win-badge badge">THIS VAULT</span></td></tr>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:auto;justify-content:flex-end"><button class="btn ghost">Cancel</button><button class="btn primary">Merge 16 items</button></div>
+      </section>
+    </div>
+  </div>
+</div></body></html>

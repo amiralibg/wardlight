@@ -1,0 +1,87 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Direction C: Instrument</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  /* A precision instrument for people who live in terminals: mono labels,
+     dense rows, visible key hints, a status bar, and the aurora's dither
+     reused as the app's texture (meters, countdowns, selection). */
+  :root { --bg: #08090D; --pane: #0B0C11; --card: #0E1016; --line: rgba(255,255,255,.07); --text2: #9AA0B2; }
+  body { font-size: 12.5px; }
+  .tb { height: 36px; }
+  .lights { top: 12px; }
+  .side { width: 196px; }
+  .nav { height: 28px; font-size: 12.5px; }
+  .nav .k { margin-left: auto; font: 500 10.5px var(--mono); color: var(--text3); }
+  .nav.on { background: none; box-shadow: inset 2px 0 0 var(--accent); border-radius: 0 6px 6px 0; }
+  .list { width: 360px; }
+  table.l { font-size: 12.5px; }
+  table.l td { padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.l td.m { font-family: var(--mono); color: var(--text3); font-size: 11.5px; }
+  table.l tr.on td { background: var(--sel); color: var(--text); }
+  table.l tr.on td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+  .dither { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='2' height='2' fill='%23AEBBFF'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23AEBBFF'/%3E%3C/svg%3E"); }
+  .dither-a { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='2' height='2' fill='%23FFB547'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23FFB547'/%3E%3C/svg%3E"); }
+  .dither-g { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='2' height='2' fill='%234ADE80'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%234ADE80'/%3E%3C/svg%3E"); }
+  .band { height: 64px; position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .band .d { position: absolute; inset: 0; opacity: .16; clip-path: polygon(0 60%, 18% 30%, 40% 55%, 62% 20%, 85% 45%, 100% 25%, 100% 100%, 0 100%); }
+  .band .t { position: absolute; left: 24px; bottom: 12px; display: flex; align-items: baseline; gap: 12px; }
+  .band h1 { font-size: 24px; font-weight: 600; letter-spacing: -.03em; }
+  .kv { display: grid; grid-template-columns: 110px 1fr auto; }
+  .kv > * { padding: 11px 0; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  .kv .k { font: 500 11px var(--mono); color: var(--text3); text-transform: lowercase; }
+  .kv .x { gap: 4px; justify-content: flex-end; }
+  .key { font: 500 10.5px var(--mono); color: var(--text2); border: 1px solid var(--line2); border-radius: 4px; padding: 1px 6px; display: inline-flex; gap: 6px; align-items: center; }
+  .key b { color: var(--text3); font-weight: 500; }
+  .pix { display: flex; gap: 2px; } .pix i { width: 10px; height: 10px; } .pix i.off { background: rgba(255,255,255,.07); }
+  .status { height: 26px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--pane); font: 500 11px var(--mono); color: var(--text3); }
+  .status .sep { flex: 1; }
+  .status .clip { display: flex; align-items: center; gap: 8px; color: var(--core); }
+  .status .clip .bar { width: 80px; height: 8px; position: relative; background: rgba(255,255,255,.06); }
+  .status .clip .bar i { position: absolute; inset: 0 38% 0 0; }
+</style></head>
+<body><div class="win">
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b><span class="faint mono" style="font-size:11px;font-weight:400">/ passwords / work</span></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Go to anything, run any action<kbd>⌘K</kbd></div>
+    <div class="tb-right"><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav on"><i data-i="key"></i><span>Passwords</span><span class="k">⌘1</span></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><span class="k">⌘2</span></div>
+      <div class="nav"><i data-i="server"></i><span>SSH Hosts</span><span class="k">⌘3</span></div>
+      <div class="nav"><i data-i="archive"></i><span>Backups</span><span class="k">⌘4</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span><span class="k">⌘,</span></div>
+      <h6>Folders</h6>
+      <div class="sub mono" style="font-size:12px">work/<em class="count">41</em></div><div class="sub mono" style="font-size:12px">personal/<em class="count">52</em></div><div class="sub mono" style="font-size:12px">finance/<em class="count">11</em></div><div class="sub mono" style="font-size:12px">infra/<em class="count">24</em></div>
+    </nav>
+    <section class="list">
+      <div class="list-h" style="padding:10px 12px"><div class="field" style="height:30px"><span class="mono" style="color:var(--accent)">›</span><span class="mono">git</span><span class="faint mono" style="margin-left:auto;font-size:11px">3 / 128</span></div></div>
+      <table class="l">
+        <tr class="on"><td>GitHub</td><td class="m">octo-dev</td><td class="m">2fa ★</td></tr>
+        <tr><td>GitLab (old)</td><td class="m">sam.r</td><td class="m">reused</td></tr>
+        <tr><td>Gitea home-lab</td><td class="m">admin</td><td class="m"></td></tr>
+      </table>
+      <div style="padding:10px 12px" class="faint mono">↑↓ move · ↵ open · C copy · U user · T code</div>
+    </section>
+    <section class="detail" style="padding:0;gap:0">
+      <div class="band"><div class="d dither"></div><div class="t"><h1>GitHub</h1><span class="mono faint">github.com</span></div>
+        <div style="position:absolute;right:20px;bottom:14px;display:flex;gap:6px"><span class="key"><b>E</b>edit</span><span class="key"><b>F</b>favorite</span></div></div>
+      <div style="padding:6px 24px 0">
+        <div class="kv">
+          <span class="k">user</span><span>octo-dev</span><span class="x"><span class="key"><b>U</b>copy</span></span>
+          <span class="k">password</span><span style="display:grid;gap:6px"><span class="mono" style="letter-spacing:.12em">••••••••••••••••••••</span><span style="display:flex;gap:10px;align-items:center"><span class="pix"><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i><i class="dither-g"></i></span><span class="faint mono" style="font-size:11px">124 bits</span></span></span><span class="x"><span class="key"><b>R</b>reveal</span><span class="key"><b>C</b>copy</span></span>
+          <span class="k">totp</span><span style="display:grid;gap:6px"><span style="font:500 28px var(--mono);letter-spacing:.06em">481 207</span><span class="pix" id="tt"></span></span><span class="x"><span class="key"><b>T</b>copy</span></span>
+          <span class="k">url</span><span style="color:var(--accent)">https://github.com/login</span><span class="x"><span class="key"><b>O</b>open</span></span>
+          <span class="k">tags</span><span class="mono" style="font-size:12px">#2fa #work</span><span></span>
+          <span class="k">notes</span><span class="muted">Recovery codes are in the safe, envelope 3.</span><span></span>
+          <span class="k">history</span><span class="muted mono" style="font-size:12px">3 previous · last changed 2025-09-14</span><span class="x"><span class="key"><b>H</b>show</span></span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="status"><span>● vault.ward · 128 items · saved 2m ago</span><span>backup 09:12</span><span class="sep"></span>
+    <span class="clip">clipboard <span class="bar"><i class="dither-a"></i></span> 19s</span><span>auto-lock 9:12</span></div>
+</div>
+<script>addEventListener('DOMContentLoaded', () => { document.getElementById('tt').innerHTML = Array.from({length: 30}, (_, i) => `<i class="${i < 18 ? 'dither-a' : 'off'}" style="width:6px;height:8px"></i>`).join(''); });</script>
+</body></html>

@@ -1,0 +1,100 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Direction A: Lantern</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  /* One light source. Everything is quiet graphite; the selected thing is lit
+     with posterized (stepped, flat) light in the core's amber. */
+  :root { --bg: #050608; --pane: #050608; --text2: #8C92A4; --line: rgba(255,255,255,.06); }
+  .tb { background: transparent; border-bottom: 0; }
+  .side { background: transparent; border-right: 0; padding-top: 18px; }
+  .nav { height: 34px; }
+  .nav.on { background: none; color: var(--core); }
+  .nav.on svg { color: var(--core); }
+  .nav.on::before { content: ""; position: absolute; left: 0; width: 3px; height: 18px; border-radius: 0 3px 3px 0; background: var(--core); }
+  .nav { position: relative; }
+  .list { background: transparent; border-right: 0; width: 330px; }
+  .list-h { border-bottom: 0; }
+  .item { position: relative; padding: 10px 10px; overflow: hidden; }
+  .item.on { background: rgba(255,181,71,.05); box-shadow: none; }
+  .item.on .t { color: var(--core); }
+  /* stepped light pooling from the left of the lit row */
+  .item.on::before, .item.on::after { content: ""; position: absolute; left: -60px; top: 50%; border-radius: 50%; background: var(--core); transform: translateY(-50%); }
+  .item.on::before { width: 220px; height: 120px; opacity: .05; }
+  .item.on::after { width: 130px; height: 80px; opacity: .06; }
+  .item > * { position: relative; z-index: 1; }
+  .glyph { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: var(--text2); border: 1px solid var(--line2); flex: none; }
+  .item.on .glyph { border-color: var(--core); color: var(--core); }
+  .detail { position: relative; padding: 0; gap: 0; background: #0B0C10; border-radius: 22px 0 0 0; margin-top: 4px; overflow: hidden; }
+  .pool { position: absolute; left: 50%; top: -260px; transform: translateX(-50%); width: 900px; height: 520px; pointer-events: none; }
+  .pool i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; background: var(--core); }
+  .hero { position: relative; text-align: center; padding: 34px 40px 18px; display: grid; justify-items: center; gap: 6px; }
+  .hero .glyph { width: 64px; height: 64px; font-size: 26px; border: 1.5px solid var(--core); color: var(--core); background: #0B0C10; }
+  .hero h1 { font-size: 30px; font-weight: 600; letter-spacing: -.04em; margin-top: 8px; }
+  .rows { position: relative; margin: 6px 40px 0; }
+  .r { display: grid; grid-template-columns: 120px 1fr auto; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .r .k { font: 500 11px var(--mono); color: var(--text3); text-transform: uppercase; letter-spacing: .08em; }
+  .r .v { font-size: 15px; }
+  .r .acts { display: flex; gap: 2px; color: var(--text2); }
+  .totpbig { font: 500 40px var(--mono); letter-spacing: .04em; color: var(--core); line-height: 1; }
+  .ticks { width: 54px; height: 54px; }
+  .veil { font: 500 15px var(--mono); color: var(--text3); letter-spacing: .1em; }
+  .chip2 { font-size: 12px; color: var(--text2); border: 1px solid var(--line2); border-radius: 99px; padding: 2px 10px; }
+  .toast { background: #15120C; border-color: rgba(255,181,71,.3); }
+  .toast .ic { background: rgba(255,181,71,.14); color: var(--core); }
+  .toast .bar i { background: var(--core); }
+  .lockpill { background: none; color: var(--text2); border: 1px solid var(--line2); }
+</style></head>
+<body><div class="win">
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+    <div class="tb-search" style="background:transparent"><i data-i="search" data-size="14"></i>Search<kbd>⌘K</kbd></div>
+    <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>9:12</span><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav on"><i data-i="key"></i><span>Passwords</span><em class="count">128</em></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><em class="count">6</em></div>
+      <div class="nav"><i data-i="server"></i><span>SSH Hosts</span><em class="count">14</em></div>
+      <div class="nav"><i data-i="archive"></i><span>Backups</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span></div>
+      <h6>Folders</h6>
+      <div class="sub">Work<em class="count">41</em></div><div class="sub">Personal<em class="count">52</em></div><div class="sub">Finance<em class="count">11</em></div><div class="sub">Infrastructure<em class="count">24</em></div>
+    </nav>
+    <section class="list">
+      <div class="list-h"><div class="row-h"><h2 style="font-size:22px;letter-spacing:-.03em">Passwords</h2><button class="btn" style="margin-left:auto"><i data-i="plus" data-size="14"></i>New</button></div>
+        <div class="field" style="background:transparent"><i data-i="search" data-size="14"></i>Filter 128 items<kbd>⌘F</kbd></div></div>
+      <div class="items">
+        <div class="item on"><div class="glyph">G</div><div><div class="t">GitHub</div><div class="s">octo-dev</div></div><div class="meta"><i data-i="clock" data-size="13"></i></div></div>
+        <div class="item"><div class="glyph">P</div><div><div class="t">Proton Mail</div><div class="s">sam@proton.me</div></div><div class="meta"><i data-i="clock" data-size="13"></i></div></div>
+        <div class="item"><div class="glyph">A</div><div><div class="t">AWS root account</div><div class="s">ops@northwind.dev</div></div><div class="meta"><i data-i="clock" data-size="13"></i></div></div>
+        <div class="item"><div class="glyph">B</div><div><div class="t">Bank of Example</div><div class="s">sam.rivera</div></div></div>
+        <div class="item"><div class="glyph">F</div><div><div class="t">Figma</div><div class="s">sam@northwind.dev</div></div></div>
+        <div class="item"><div class="glyph">H</div><div><div class="t">Hetzner Cloud</div><div class="s">northwind-ops</div></div><div class="meta"><i data-i="clock" data-size="13"></i></div></div>
+        <div class="item"><div class="glyph">L</div><div><div class="t">Linear</div><div class="s">sam@northwind.dev</div></div></div>
+        <div class="item"><div class="glyph">N</div><div><div class="t">Namecheap</div><div class="s">northwind</div></div></div>
+      </div>
+    </section>
+    <section class="detail">
+      <div class="pool"><i style="width:900px;height:520px;opacity:.035"></i><i style="width:640px;height:380px;opacity:.04"></i><i style="width:400px;height:250px;opacity:.05"></i></div>
+      <div class="hero"><div class="glyph">G</div><h1>GitHub</h1><div class="muted">github.com · Work</div></div>
+      <div class="rows">
+        <div class="r"><span class="k">User</span><span class="v">octo-dev</span><span class="acts"><button class="iconbtn"><i data-i="copy"></i></button></span></div>
+        <div class="r"><span class="k">Password</span><span class="veil">hidden · 20 chars · very strong</span><span class="acts"><button class="iconbtn"><i data-i="eye"></i></button><button class="iconbtn on"><i data-i="copy"></i></button></span></div>
+        <div class="r"><span class="k">Code</span><span style="display:flex;align-items:center;gap:16px"><span class="totpbig">481 207</span>
+          <svg class="ticks" viewBox="0 0 54 54"><g id="t"></g></svg></span><span class="acts"><button class="iconbtn"><i data-i="copy"></i></button></span></div>
+        <div class="r"><span class="k">Site</span><span class="v">github.com/login</span><span class="acts"><button class="iconbtn"><i data-i="ext"></i></button></span></div>
+        <div class="r"><span class="k">Notes</span><span class="muted">Recovery codes are in the safe, envelope 3.</span><span></span></div>
+        <div class="r"><span class="k">Tags</span><span style="display:flex;gap:6px"><span class="chip2">2fa</span><span class="chip2">work</span></span><span></span></div>
+      </div>
+    </section>
+  </div>
+  <div class="toast"><span class="ic"><i data-i="check" data-size="14"></i></span><div><div style="font-weight:500">Password copied</div><div class="faint" style="font-size:12px">Clipboard clears in 19 s</div></div><div class="bar"><i></i></div></div>
+</div>
+<script>
+  // 30 ticks, one per second; the remaining 18 are lit.
+  addEventListener('DOMContentLoaded', () => { let g = ''; for (let i = 0; i < 30; i++) { const a = (i / 30) * Math.PI * 2 - Math.PI / 2, lit = i < 18;
+    const x1 = 27 + Math.cos(a) * 20, y1 = 27 + Math.sin(a) * 20, x2 = 27 + Math.cos(a) * 25, y2 = 27 + Math.sin(a) * 25;
+    g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${lit ? '#FFB547' : 'rgba(255,255,255,.12)'}" stroke-width="2" stroke-linecap="round"/>`; }
+    document.getElementById('t').innerHTML = g + '<text x="27" y="31" text-anchor="middle" font-family="Geist Mono" font-size="12" fill="#9AA0B2">18</text>'; });
+</script>
+</body></html>

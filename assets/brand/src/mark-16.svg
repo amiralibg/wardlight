@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Wardlight</title>
+  <path d="M32 5 C40 9 47.5 10.5 55 11 V29.5 C55 44 45 54 32 60 C19 54 9 44 9 29.5 V11 C16.5 10.5 24 9 32 5 Z" fill="none" stroke="#25306A" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M32 19 a8.5 8.5 0 0 1 4.4 15.8 l2.4 9.2 h-13.6 l2.4 -9.2 A8.5 8.5 0 0 1 32 19 Z" fill="#E8822A"/>
+</svg>

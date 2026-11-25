@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight: Unlock</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  .tb { background: transparent; border-bottom-color: transparent; position: relative; z-index: 2; }
+  .sky { position: absolute; inset: 0; z-index: 0; }
+  .stage { position: absolute; inset: 40px 0 0; z-index: 1; display: grid; place-items: center; }
+  .panel { width: 400px; padding: 34px 34px 26px; border-radius: 22px; background: var(--raised); border: 1px solid var(--line2); display: grid; gap: 14px; justify-items: center; text-align: center; }
+  .ward { width: 112px; height: 112px; position: relative; display: grid; place-items: center; margin-bottom: 4px; }
+  .ward .halo { position: absolute; border-radius: 50%; border: 1.5px solid var(--core); }
+  .ward .h1 { inset: 0; opacity: .16; } .ward .h2 { inset: 12px; opacity: .32; }
+  .ward [data-mark] { width: 84px; height: 84px; position: relative; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -.03em; }
+  .w100 { width: 100%; }
+  .pw { height: 40px; font-size: 14px; }
+  .pw .dots { color: var(--text); letter-spacing: .2em; }
+  .pw .caret { width: 1.5px; height: 18px; background: var(--accent); margin-left: -6px; }
+  .big { height: 40px; width: 100%; justify-content: center; font-size: 14px; border-radius: 10px; }
+  .alt { color: var(--text2); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .note { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--text3); z-index: 1; }
+  .ublock { display: grid; gap: 14px; justify-items: center; width: 100%; }
+  .create { display: none; }
+  .mode-create .unlock { display: none; } .mode-create .create { display: grid; }
+  .mode-create .panel { width: 460px; text-align: left; justify-items: stretch; }
+  .lbl2 { font-size: 12px; color: var(--text2); margin-bottom: 6px; font-weight: 500; }
+  .sw { width: 32px; height: 18px; border-radius: 99px; background: var(--accent); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent-ink); }
+  .rowc { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); }
+</style></head>
+<body><div class="win">
+  <svg class="sky" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <pattern id="d50" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="#AEBBFF"/><rect x="2" y="2" width="2" height="2" fill="#AEBBFF"/></pattern>
+      <pattern id="d25t" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="#5EEAD4"/></pattern>
+      <pattern id="d25v" width="4" height="4" patternUnits="userSpaceOnUse"><rect x="2" width="2" height="2" fill="#C4B5FD"/></pattern>
+      <pattern id="d12a" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="2" height="2" fill="#FFB547"/><rect x="4" y="4" width="2" height="2" fill="#FFB547"/></pattern>
+    </defs>
+    <g opacity=".22">
+      <path d="M-40 250 C 200 120, 420 330, 700 210 S 1120 90, 1330 200 L 1330 290 C 1120 190, 900 330, 680 300 S 230 230, -40 360 Z" fill="url(#d25t)"/>
+      <path d="M-40 330 C 260 230, 470 420, 760 300 S 1140 210, 1330 300 L 1330 360 C 1110 280, 900 420, 700 380 S 260 320, -40 410 Z" fill="url(#d50)"/>
+      <path d="M-40 160 C 240 60, 520 220, 820 130 S 1180 40, 1330 110 L 1330 170 C 1150 110, 960 220, 760 210 S 260 120, -40 230 Z" fill="url(#d25v)"/>
+      <path d="M380 620 C 560 560, 760 640, 980 590 L 980 640 C 760 690, 560 610, 380 670 Z" fill="url(#d12a)"/>
+    </g>
+    <g fill="#EEF0F6" opacity=".5">
+      <rect x="120" y="90" width="2" height="2"/><rect x="310" y="60" width="2" height="2"/><rect x="980" y="70" width="2" height="2"/><rect x="1150" y="150" width="2" height="2"/>
+      <rect x="1060" y="520" width="2" height="2"/><rect x="190" y="560" width="2" height="2"/><rect x="80" y="700" width="2" height="2"/><rect x="1210" y="690" width="2" height="2"/><rect x="640" y="70" width="2" height="2"/>
+    </g>
+  </svg>
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-right"><span class="lockpill locked"><i data-i="lock" data-size="13"></i>Locked</span></div></div>
+  <div class="stage"><div class="panel">
+    <div class="unlock ublock">
+      <div class="ward"><span class="halo h1"></span><span class="halo h2"></span><span data-mark></span></div>
+      <div><h1>Welcome back</h1><div class="muted" style="margin-top:2px">Enter your master password to unlock.</div></div>
+      <div class="field focus pw w100"><i data-i="lock" data-size="15"></i><span class="dots">•••••••••••</span><span class="caret"></span><i data-i="eye" data-size="15" style="margin-left:auto"></i></div>
+      <button class="btn primary big">Unlock<span style="opacity:.6;font-weight:400;margin-left:6px">↵</span></button>
+      <div class="alt"><i data-i="fp" data-size="14"></i>Unlock with Touch ID</div>
+    </div>
+    <div class="create" style="gap:16px">
+      <div style="display:flex;gap:14px;align-items:center"><span data-mark style="width:44px;height:44px"></span><div><h1>Create your vault</h1><div class="muted">One master password protects everything. Wardlight can't recover it.</div></div></div>
+      <div><div class="lbl2">Master password</div><div class="field focus pw"><span class="dots">••••••••••••••••••••</span><i data-i="eye" data-size="15" style="margin-left:auto"></i></div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div class="meter" style="margin:0;width:200px"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div><span class="faint" style="font-size:12px">Strong · 68 bits · try one more word</span></div></div>
+      <div><div class="lbl2">Confirm</div><div class="field pw"><span class="dots">••••••••••••••••••••</span><span style="margin-left:auto;color:var(--ok);display:flex;align-items:center;gap:4px;font-size:12px"><i data-i="check" data-size="14"></i>Matches</span></div></div>
+      <div class="rowc"><div style="flex:1"><div style="font-weight:500">Remember on this device</div><div class="faint" style="font-size:12px">Keep the vault key in the macOS Keychain to unlock with Touch ID. Your password is never stored.</div></div><span class="sw"></span></div>
+      <button class="btn primary big">Create vault</button>
+    </div>
+  </div></div>
+  <div class="note unlock-note">Auto-locked after 10 minutes idle · <span class="mono">~/Library/Application Support/Wardlight/vault.ward</span></div>
+</div>
+<script>if (location.hash.includes('create')) { document.body.classList.add('mode-create'); document.querySelector('.note').textContent = 'Step 1 of 2 · You can import from Bitwarden or a CSV file next.'; }</script>
+</body></html>

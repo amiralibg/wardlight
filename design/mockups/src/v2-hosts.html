@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight v2: SSH Hosts</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="ward.css"><script src="mock.js"></script><script src="ward.js"></script>
+<style>
+  .dialog { width: 760px; background: var(--panel); border-radius: 16px; }
+  .dialog .dh h3 { font-size: 20px; letter-spacing: -.03em; }
+  .diff { border: 0; border-radius: 0; margin: 0; background: var(--bg); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .diff div b { width: 44px; }
+  .sum { display: flex; gap: 16px; font: 500 11.5px var(--mono); margin-top: 10px; }
+  .sum .a { color: var(--ok); } .sum .c { color: var(--core); } .sum .d { color: var(--bad); }
+</style></head>
+<body><div class="win">
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b><span class="crumb">/ ssh hosts / <b>prod</b></span></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Go to anything, run any action<kbd>⌘K</kbd></div>
+    <div class="tb-right"><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav"><i data-i="key"></i><span>Passwords</span><span class="k">⌘1</span></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><span class="k">⌘2</span></div>
+      <div class="nav on"><i data-i="server"></i><span>SSH Hosts</span><span class="k">⌘3</span></div>
+      <div class="nav"><i data-i="archive"></i><span>Backups</span><span class="k">⌘4</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span><span class="k">⌘,</span></div>
+      <h6>Tags</h6><div class="sub">#prod<em class="count">5</em></div><div class="sub">#staging<em class="count">4</em></div><div class="sub">#home-lab<em class="count">5</em></div>
+    </nav>
+    <section class="list">
+      <div class="list-h"><div class="row-h"><h2>SSH Hosts</h2><span class="key" style="margin-left:auto"><b>I</b>import</span><span class="key"><b>⌘N</b>new</span></div>
+        <div class="field prompt"><span class="p">›</span><span class="faint">filter 14 hosts</span><span class="n">⌘F</span></div></div>
+      <div class="items">
+        <div class="item on"><div class="glyph"><i data-i="server" data-size="15"></i></div><div><div class="t">prod-api</div><div class="s">deploy@10.20.0.14</div></div><div class="meta"><span class="flag" style="color:var(--core)">~ edited</span></div></div>
+        <div class="item"><div class="glyph"><i data-i="server" data-size="15"></i></div><div><div class="t">prod-db</div><div class="s">postgres@10.20.0.31</div></div><div class="meta"><span class="flag" style="color:var(--ok)">+ new</span></div></div>
+        <div class="item"><div class="glyph"><i data-i="server" data-size="15"></i></div><div><div class="t">bastion</div><div class="s">sam@bastion…:2222</div></div></div>
+        <div class="item"><div class="glyph"><i data-i="server" data-size="15"></i></div><div><div class="t">staging-web</div><div class="s">deploy@staging…</div></div></div>
+        <div class="item"><div class="glyph"><i data-i="server" data-size="15"></i></div><div><div class="t">nas</div><div class="s">admin@192.168.1.20</div></div></div>
+      </div>
+      <div class="list-foot">3 changes not written to ~/.ssh/config · W write</div>
+    </section>
+    <section class="detail">
+      <div class="hero"><div class="glyph"><i data-i="server" data-size="24"></i></div><h1>prod-api</h1><div class="sub2">ssh prod-api</div></div>
+      <div class="rows">
+        <div class="r"><span class="k">hostname</span><span class="v mono">10.20.0.14</span><span></span></div>
+        <div class="r"><span class="k">user</span><span class="v mono">deploy</span><span></span></div>
+        <div class="r"><span class="k">key</span><span class="v">deploy-2026 <span class="veil">ed25519 · SHA256:q3Vx…9fA</span></span><span></span></div>
+        <div class="r"><span class="k">jump</span><span class="v mono">bastion</span><span></span></div>
+        <div class="r"><span class="k">actions</span><span class="x" style="gap:8px"><span class="key primary"><b>↵</b>open in terminal</span><span class="key"><b>C</b>copy command</span><span class="key"><b>W</b>write config</span></span><span></span></div>
+      </div>
+    </section>
+  </div>
+  <div class="status"><span class="ok">●</span><span>vault.ward · 14 hosts</span><span class="grow"></span><span style="color:var(--core)">~/.ssh/config: 3 pending</span><span>auto-lock 9:12</span></div>
+  <div class="scrim"><div class="dialog">
+    <div class="dh"><h3>Write to ~/.ssh/config</h3><div class="muted" style="margin-top:4px">Only the lines between the wardlight markers change. Your other 46 lines stay as they are.</div>
+      <div class="sum"><span class="a">+1 host</span><span class="c">~1 changed</span><span class="d">−1 removed</span></div></div>
+    <div class="diff">
+<div class="fold"><b></b>  ⋯ 38 of your lines unchanged</div>
+<div class="mark"><b>40</b>  # BEGIN wardlight</div>
+<div class="ctx"><b>41</b>  Host prod-api</div>
+<div class="ctx"><b>42</b>      HostName 10.20.0.14</div>
+<div class="del"><b>43</b>-     User root</div>
+<div class="add"><b>43</b>+     User deploy</div>
+<div class="add"><b>44</b>+     ProxyJump bastion</div>
+<div class="add"><b>46</b>+ Host prod-db</div>
+<div class="add"><b>47</b>+     HostName 10.20.0.31</div>
+<div class="add"><b>48</b>+     User postgres</div>
+<div class="del"><b>46</b>- Host pi-hole</div>
+<div class="del"><b>47</b>-     HostName 192.168.1.53</div>
+<div class="fold"><b></b>  ⋯ 9 unchanged hosts</div>
+<div class="mark"><b>88</b>  # END wardlight</div>
+<div class="ctx"><b>89</b>  Host *</div>
+    </div>
+    <div class="df"><span class="check"><i><i data-i="check"></i></i>Keep a copy at ~/.ssh/config.wardlight.bak</span><span style="margin-left:auto" class="key"><b>esc</b>cancel</span><span class="key primary"><b>↵</b>write changes</span></div>
+  </div></div>
+</div></body></html>

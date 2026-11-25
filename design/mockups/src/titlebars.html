@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight: Title bars</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>
+  body { overflow: hidden; padding: 28px 32px; display: grid; gap: 22px; align-content: start; background: var(--bg); }
+  .cap { font: 600 12px Geist; color: var(--text2); margin-bottom: 8px; display: flex; gap: 10px; align-items: baseline; }
+  .cap span { font-weight: 400; color: var(--text3); }
+  .frame { border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; background: var(--bg); }
+  .frame.sq { border-radius: 0; }
+  .frame .tb { position: relative; }
+  .content { height: 34px; display: flex; align-items: center; padding: 0 16px; gap: 10px; color: var(--text3); font-size: 12px; }
+  .dragnote { position: absolute; inset: 0; pointer-events: none; }
+  .ann { font: 11px var(--mono); color: var(--core); }
+  .tb.gnome .tb-search { width: 340px; }
+  .ssd { height: 30px; display: flex; align-items: center; justify-content: center; background: #2B2B2B; color: #ddd; font: 600 12px Cantarell, Geist; position: relative; }
+  .ssd .x { position: absolute; right: 8px; top: 5px; width: 20px; height: 20px; border-radius: 50%; background: #444; }
+  .toolbar { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--pane); border-bottom: 1px solid var(--line); }
+</style></head>
+<body>
+  <div><div class="cap">macOS<span>native traffic lights at (12, 12) · 76 px inset · double-click follows System Settings (zoom or minimize)</span></div>
+    <div class="frame"><div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+      <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+      <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>⌘K</kbd></div>
+      <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked · locks in 9 min</span><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+      <div class="content">everything except the buttons and the search field is a drag area</div></div></div>
+
+  <div><div class="cap">Windows 11<span>46×32 caption buttons marked Min / Max / Close for hit-testing + Snap Layouts · red close on hover (shown)</span></div>
+    <div class="frame sq"><div class="tb win10" style="padding-left:14px">
+      <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+      <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>Ctrl K</kbd></div>
+      <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked</span><button class="iconbtn"><i data-i="lock"></i></button></div>
+      <div class="caps">
+        <span><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></span>
+        <span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg></span>
+        <span class="close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"/></svg></span>
+      </div></div>
+      <div class="content">maximized: the □ becomes the overlapping "restore" glyph</div></div></div>
+
+  <div><div class="cap">Linux, client-side decorations granted<span>GNOME-style headerbar · round buttons · 8 px resize edges when floating; square, no shadow when tiled</span></div>
+    <div class="frame"><div class="tb gnome" style="padding-left:14px">
+      <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+      <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>Ctrl K</kbd></div>
+      <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked</span><button class="iconbtn"><i data-i="lock"></i></button>
+        <div class="gbtns"><span><svg viewBox="0 0 10 10"><path d="M1 7h8"/></svg></span><span><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></span></div></div></div>
+      <div class="content">right-click on the bar opens the compositor's window menu</div></div></div>
+
+  <div><div class="cap">Linux, compositor forces server-side decorations<span>system title bar stays; Wardlight shows only an in-app toolbar, no window buttons of its own</span></div>
+    <div class="frame sq"><div class="ssd">Wardlight<span class="x"></span></div>
+      <div class="toolbar"><div class="tb-brand"><span data-mark style="width:18px;height:18px;display:inline-block"></span><b>Passwords</b></div>
+        <div class="field" style="width:340px;height:28px;margin:0 auto"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>Ctrl K</kbd></div>
+        <span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked</span><button class="iconbtn"><i data-i="lock"></i></button></div></div></div>
+</body></html>

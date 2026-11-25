@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight: SSH Hosts</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script>
+<style>.hostline { font: 12px var(--mono); color: var(--text3); } .kv { display:grid; grid-template-columns: 120px 1fr; gap: 8px 14px; padding: 14px; font-size: 13px; } .kv span:nth-child(odd){color:var(--text3)}</style>
+</head>
+<body><div class="win">
+  <div class="tb">
+    <div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Search passwords, hosts, actions<kbd>⌘K</kbd></div>
+    <div class="tb-right"><span class="lockpill"><i data-i="unlock" data-size="13"></i>Unlocked · locks in 9 min</span><button class="iconbtn"><i data-i="lock"></i></button></div>
+  </div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav"><i data-i="key"></i><span>Passwords</span><em class="count">128</em></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><em class="count">6</em></div>
+      <div class="nav on"><i data-i="server"></i><span>SSH Hosts</span><em class="count">14</em></div>
+      <div class="nav"><i data-i="archive"></i><span>Backups</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span></div>
+      <h6>Tags</h6>
+      <div class="sub"><span class="dot" style="background:#FCA5A5"></span>prod<em class="count">5</em></div>
+      <div class="sub"><span class="dot" style="background:#7DD3C0"></span>staging<em class="count">4</em></div>
+      <div class="sub"><span class="dot" style="background:#AEBBFF"></span>home-lab<em class="count">5</em></div>
+      <div class="foot"><span><b>~/.ssh/config</b> 3 changes pending</span></div>
+    </nav>
+    <section class="list">
+      <div class="list-h">
+        <div class="row-h"><h2>SSH Hosts</h2><button class="btn" style="margin-left:auto"><i data-i="download" data-size="14"></i>Import</button><button class="btn"><i data-i="plus" data-size="14"></i>New</button></div>
+        <div class="field"><i data-i="search" data-size="14"></i>Search alias, host, user, tag<kbd>⌘F</kbd></div>
+      </div>
+      <div class="items">
+        <div class="item on"><div class="mono-tile" style="background:#FCA5A5"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">prod-api</div><div class="hostline">deploy@10.20.0.14</div></div><div class="meta"><span class="badge core">EDITED</span></div></div>
+        <div class="item"><div class="mono-tile" style="background:#FCA5A5"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">prod-db</div><div class="hostline">postgres@10.20.0.31 via bastion</div></div><div class="meta"><span class="badge ok">NEW</span></div></div>
+        <div class="item"><div class="mono-tile" style="background:#FCA5A5"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">bastion</div><div class="hostline">sam@bastion.northwind.dev:2222</div></div><div class="meta"></div></div>
+        <div class="item"><div class="mono-tile" style="background:#7DD3C0"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">staging-web</div><div class="hostline">deploy@staging.northwind.dev</div></div><div class="meta"></div></div>
+        <div class="item"><div class="mono-tile" style="background:#AEBBFF"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">nas</div><div class="hostline">admin@192.168.1.20</div></div><div class="meta"></div></div>
+        <div class="item"><div class="mono-tile" style="background:#AEBBFF"><i data-i="server" data-size="15"></i></div><div style="min-width:0"><div class="t">pi-hole</div><div class="hostline">pi@192.168.1.53</div></div><div class="meta"><span class="badge bad">REMOVED</span></div></div>
+      </div>
+    </section>
+    <section class="detail">
+      <div class="d-head"><div class="mono-tile" style="background:#FCA5A5"><i data-i="server" data-size="22"></i></div><div><h1>prod-api</h1><div class="hostline">ssh prod-api</div></div>
+        <div class="acts"><button class="btn"><i data-i="copy" data-size="14"></i>Copy command</button><button class="btn primary"><i data-i="terminal" data-size="14"></i>Open in Terminal</button></div></div>
+      <div class="card kv"><span>HostName</span><span class="mono">10.20.0.14</span><span>User</span><span class="mono">deploy</span><span>Port</span><span class="mono">22</span><span>Key</span><span>deploy-2026 · ed25519</span><span>ProxyJump</span><span class="mono">bastion</span><span>Options</span><span class="mono">ServerAliveInterval 30</span></div>
+    </section>
+  </div>
+  <div class="scrim"><div class="dialog">
+    <div class="dh"><h3>Write to ~/.ssh/config</h3><div class="muted" style="margin-top:4px">Wardlight only edits the lines between its markers. Your other 46 lines stay exactly as they are.</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><span class="badge ok">+ 1 host</span><span class="badge core">~ 1 changed</span><span class="badge bad">− 1 removed</span></div></div>
+    <div class="diff">
+<div class="fold"><b></b>  … 38 of your lines (Host github.com, Host *.internal, Include …) unchanged</div>
+<div class="ctx"><b>39</b>  </div>
+<div class="mark"><b>40</b>  # BEGIN wardlight (managed, edits here are overwritten)</div>
+<div class="ctx"><b>41</b>  Host prod-api</div>
+<div class="ctx"><b>42</b>      HostName 10.20.0.14</div>
+<div class="del"><b>43</b>-     User root</div>
+<div class="add"><b>43</b>+     User deploy</div>
+<div class="add"><b>44</b>+     ProxyJump bastion</div>
+<div class="ctx"><b>45</b>      IdentityFile ~/.ssh/wardlight/deploy-2026</div>
+<div class="add"><b>46</b>+ Host prod-db</div>
+<div class="add"><b>47</b>+     HostName 10.20.0.31</div>
+<div class="add"><b>48</b>+     User postgres</div>
+<div class="add"><b>49</b>+     ProxyJump bastion</div>
+<div class="del"><b>46</b>- Host pi-hole</div>
+<div class="del"><b>47</b>-     HostName 192.168.1.53</div>
+<div class="fold"><b></b>  … 9 unchanged hosts</div>
+<div class="mark"><b>88</b>  # END wardlight</div>
+<div class="ctx"><b>89</b>  Host *</div>
+<div class="ctx"><b>90</b>      AddKeysToAgent yes</div>
+    </div>
+    <div class="df"><span class="check"><i><i data-i="check"></i></i>Save a copy to ~/.ssh/config.wardlight.bak first</span><button class="btn ghost" style="margin-left:auto">Cancel</button><button class="btn primary">Write changes</button></div>
+  </div></div>
+</div></body></html>

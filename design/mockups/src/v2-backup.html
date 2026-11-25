@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Wardlight v2: Backups</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="ward.css"><script src="mock.js"></script><script src="ward.js"></script>
+<style>
+  .col { width: 330px; flex: none; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .drop { border: 1.5px dashed var(--line2); border-radius: 14px; padding: 22px; text-align: center; display: grid; gap: 4px; justify-items: center; }
+  .drop .t { font-weight: 500; }
+  .tl { display: grid; gap: 0; }
+  .tl .e { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center; padding: 8px 6px; border-radius: 8px; font: 400 12px var(--mono); color: var(--text2); }
+  .tl .e i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--text3); }
+  .tl .e.on { background: var(--sel); color: var(--text); } .tl .e.on i { border-color: var(--accent); background: var(--accent); }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 40px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .nums > div { padding: 16px 0; } .nums > div + div { padding-left: 20px; border-left: 1px solid var(--line); }
+  .nums .n { font: 500 34px var(--mono); letter-spacing: -.02em; line-height: 1; }
+  .nums .l { font: 500 11px var(--mono); color: var(--text3); margin-top: 6px; display: flex; align-items: center; gap: 6px; }
+  .nums .l i { width: 9px; height: 9px; display: inline-block; }
+  .ct { margin: 4px 40px 0; }
+  .ct table td, .ct table th { padding: 9px 0; }
+  .ct th { font: 500 11px var(--mono); }
+  .keeps { font: 500 11px var(--mono); }
+  .steps { font-family: var(--mono); font-size: 11.5px; justify-content: center; margin-top: 10px; }
+</style></head>
+<body class="light-maybe"><div class="win">
+  <div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+    <div class="tb-brand"><span data-mark></span><b>Wardlight</b><span class="crumb">/ backups / <b>import</b></span></div>
+    <div class="tb-search"><i data-i="search" data-size="14"></i>Go to anything, run any action<kbd>⌘K</kbd></div>
+    <div class="tb-right"><button class="iconbtn"><i data-i="lock"></i></button></div></div>
+  <div class="body">
+    <nav class="side">
+      <div class="nav"><i data-i="key"></i><span>Passwords</span><span class="k">⌘1</span></div>
+      <div class="nav"><i data-i="sshkey"></i><span>SSH Keys</span><span class="k">⌘2</span></div>
+      <div class="nav"><i data-i="server"></i><span>SSH Hosts</span><span class="k">⌘3</span></div>
+      <div class="nav on"><i data-i="archive"></i><span>Backups</span><span class="k">⌘4</span></div>
+      <div class="nav"><i data-i="settings"></i><span>Settings</span><span class="k">⌘,</span></div>
+    </nav>
+    <div class="col">
+      <div class="row-h"><h2 style="font-size:22px;letter-spacing:-.035em">Backups</h2><span class="key" style="margin-left:auto"><b>X</b>export</span><span class="key"><b>I</b>import</span></div>
+      <div class="drop"><i data-i="file" data-size="20"></i><div class="t">Drop a backup here</div><div class="faint mono" style="font-size:11px">.wardlight · bitwarden .json · .csv</div></div>
+      <div class="r" style="grid-template-columns:1fr auto;border-top:1px solid var(--line);padding:12px 2px"><div><div style="font-weight:500">Daily backup</div><div class="veil" style="font-size:11px">~/Documents/Wardlight · keep 10</div></div><span class="sw"></span></div>
+      <h6 style="font:500 10.5px var(--mono);letter-spacing:.1em;color:var(--text3);text-transform:uppercase;padding:4px 2px 0">Timeline</h6>
+      <div class="tl">
+        <div class="e on"><i></i><span>laptop-old.wardlight</span><span>importing</span></div>
+        <div class="e"><i></i><span>today 09:12 · auto</span><span>148</span></div>
+        <div class="e"><i></i><span>yesterday 09:10 · auto</span><span>146</span></div>
+        <div class="e"><i></i><span>nov 23 09:11 · auto</span><span>146</span></div>
+        <div class="e"><i></i><span>nov 20 · export</span><span>131</span></div>
+      </div>
+    </div>
+    <section class="detail">
+      <div class="steps"><span class="s done"><em>✓</em>file</span><span class="sep"></span><span class="s done"><em>✓</em>password</span><span class="sep"></span><span class="s cur"><em>3</em>review</span></div>
+      <div class="hero" style="padding-top:18px"><div class="glyph"><i data-i="file" data-size="24"></i></div><h1>laptop-old.wardlight</h1><div class="sub2">created 2026-11-20 · wardlight 0.1.0 · integrity ok</div></div>
+      <div class="nums">
+        <div><div class="n">12</div><div class="l"><i class="dz d-ok"></i>new</div></div>
+        <div><div class="n">4</div><div class="l"><i class="dz d-core"></i>changed</div></div>
+        <div><div class="n">128</div><div class="l"><i style="background:var(--line2)"></i>identical</div></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:16px 40px 6px"><div class="seg"><span class="on">Merge · newest wins</span><span>Replace vault</span></div><span class="veil" style="font-size:11px">nothing is deleted · old passwords go to history</span></div>
+      <div class="ct"><table>
+        <tr><th>changed</th><th>kind</th><th>here</th><th>backup</th><th>keeps</th></tr>
+        <tr><td>GitHub</td><td class="muted">password</td><td class="mono muted">2 days ago</td><td class="mono muted">nov 20</td><td class="keeps" style="color:var(--accent)">this vault</td></tr>
+        <tr><td>Hetzner Cloud</td><td class="muted">password</td><td class="mono muted">oct 2</td><td class="mono muted">nov 19</td><td class="keeps" style="color:var(--core)">backup</td></tr>
+        <tr><td>prod-db</td><td class="muted">ssh host</td><td class="mono muted">sep 14</td><td class="mono muted">nov 18</td><td class="keeps" style="color:var(--core)">backup</td></tr>
+        <tr><td>Office Wi-Fi</td><td class="muted">password</td><td class="mono muted">nov 21</td><td class="mono muted">nov 3</td><td class="keeps" style="color:var(--accent)">this vault</td></tr>
+      </table></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin:auto 40px 22px"><span class="key"><b>esc</b>cancel</span><span class="key primary"><b>↵</b>merge 16 items</span></div>
+    </section>
+  </div>
+  <div class="status"><span class="ok">●</span><span>vault.ward · 144 items</span><span class="grow"></span><span>next auto-backup 09:00</span><span>auto-lock 9:12</span></div>
+</div></body></html>
