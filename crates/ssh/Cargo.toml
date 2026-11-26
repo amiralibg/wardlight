@@ -1,0 +1,16 @@
+[package]
+name = "wardlight-ssh"
+description = "Wardlight's SSH side: key generation, import and export; ~/.ssh/config parsing and the managed block; terminal launch."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wardlight-vault.workspace = true
+ssh-key = { version = "0.6", features = ["std", "ed25519", "rsa", "encryption", "getrandom"] }
+rand.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

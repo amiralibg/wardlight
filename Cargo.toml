@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vault", "crates/brand", "app"]
+members = ["crates/vault", "crates/ssh", "crates/brand", "app"]
 default-members = ["app"]
 
 [workspace.package]
