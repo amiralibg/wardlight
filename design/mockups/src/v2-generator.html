@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Wardlight v2: Generator</title><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet"><link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="ward.css"><script src="mock.js"></script><script src="ward.js"></script>
+<style>
+  .pop { position: absolute; right: 64px; top: 236px; width: 420px; background: var(--raised); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.55); padding: 16px; display: grid; gap: 14px; }
+  .pv { font: 500 19px/1.35 var(--mono); letter-spacing: .02em; word-break: break-all; padding: 12px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  .pv .d { color: var(--accent); } .pv .s { color: var(--core); }
+  .slider { height: 4px; border-radius: 2px; background: var(--line2); position: relative; }
+  .slider i { position: absolute; left: 0; top: 0; bottom: 0; width: 38%; background: var(--accent); border-radius: 2px; }
+  .slider b { position: absolute; left: 38%; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transform: translate(-50%,-50%); }
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .opt { display: flex; align-items: center; gap: 8px; font: 400 12px var(--mono); color: var(--text2); }
+  .opt i.c { width: 16px; height: 16px; border-radius: 5px; background: var(--accent); display: grid; place-items: center; color: var(--accent-ink); font-style: normal; font-size: 11px; }
+  .opt i.o { width: 16px; height: 16px; border-radius: 5px; border: 1px solid var(--line2); }
+  .ed { margin: 18px 40px 0; display: grid; gap: 12px; }
+  .ed .lbl2 { font: 500 11px var(--mono); color: var(--text3); margin-bottom: 6px; }
+</style></head>
+<body><div class="win">
+  <div data-tb="passwords / new"></div>
+  <div class="body">
+    <nav class="side"><div data-nav="passwords"></div></nav>
+    <section class="list">
+      <div class="list-h"><div class="row-h"><h2>Passwords</h2></div><div class="field prompt"><span class="p">›</span><span class="faint">filter 13 items</span><span class="n">⌘F</span></div></div>
+      <div class="items">
+        <div class="item"><div class="glyph">G</div><div><div class="t">GitHub</div><div class="s">octo-dev</div></div></div>
+        <div class="item on"><div class="glyph">C</div><div><div class="t">Codeberg</div><div class="s">new</div></div></div>
+        <div class="item"><div class="glyph">P</div><div><div class="t">Proton Mail</div><div class="s">sam@proton.me</div></div></div>
+      </div>
+    </section>
+    <section class="detail">
+      <div class="ed">
+        <div class="row-h"><h2 style="font-size:20px">New password</h2><span class="key" style="margin-left:auto"><b>esc</b>cancel</span><span class="key primary"><b>⌘↵</b>save</span></div>
+        <div><div class="lbl2">title</div><div class="field" style="color:var(--text)">Codeberg</div></div>
+        <div><div class="lbl2">username</div><div class="field" style="color:var(--text)">sam-dev</div></div>
+        <div><div class="lbl2">password</div><div class="field focus"><span class="mono" style="color:var(--text)">k7#Vq2-xT9pL@mW4zR8!</span><span class="key" style="margin-left:auto"><b>⌘G</b>generator</span></div></div>
+      </div>
+    </section>
+  </div>
+  <div data-status></div>
+  <div class="pop">
+    <div class="row-h"><div class="seg"><span class="on">Password</span><span>Passphrase</span></div><span class="key" style="margin-left:auto"><b>␣</b>again</span></div>
+    <div class="pv">k7<span class="s">#</span>Vq<span class="d">2</span><span class="s">-</span>xT<span class="d">9</span>pL<span class="s">@</span>mW<span class="d">4</span>zR<span class="d">8</span><span class="s">!</span></div>
+    <div style="display:flex;align-items:center;gap:12px"><span class="pix" data-pix="8/8 ok"></span><span class="mono faint" style="font-size:11px">124 bits · very strong</span></div>
+    <div><div style="display:flex;justify-content:space-between;font:500 11px var(--mono);color:var(--text3);margin-bottom:10px"><span>length</span><span style="color:var(--text)">20</span></div><div class="slider"><i></i><b></b></div></div>
+    <div class="opts"><span class="opt"><i class="c">✓</i>a–z</span><span class="opt"><i class="c">✓</i>A–Z</span><span class="opt"><i class="c">✓</i>0–9</span><span class="opt"><i class="c">✓</i>!@#$%</span><span class="opt"><i class="c">✓</i>avoid Il1O0</span><span class="opt"><i class="o"></i>pronounceable</span></div>
+    <div style="display:flex;gap:6px;justify-content:flex-end"><span class="key"><b>C</b>copy</span><span class="key primary"><b>↵</b>use this</span></div>
+  </div>
+</div></body></html>

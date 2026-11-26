@@ -50,5 +50,6 @@ function hydrate() {
 }
 document.addEventListener('DOMContentLoaded', () => {
   if (location.hash.includes('light')) document.documentElement.classList.add('light');
+  if (window.wardChrome) window.wardChrome();
   hydrate();
 });

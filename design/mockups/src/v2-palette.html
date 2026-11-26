@@ -1,0 +1,37 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Wardlight v2: Palette</title><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet"><link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="ward.css"><script src="mock.js"></script><script src="ward.js"></script>
+<style>
+  .pal { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: 620px; background: var(--raised); border: 1px solid var(--line2); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); overflow: hidden; }
+  .pal .in { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); font: 400 16px var(--mono); }
+  .pal .grp { font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text3); padding: 12px 16px 4px; }
+  .pal .it { display: flex; align-items: center; gap: 12px; padding: 8px 16px; font-size: 13.5px; }
+  .pal .it .glyph { width: 26px; height: 26px; font-size: 11px; }
+  .pal .it.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+  .pal .it .rt { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .pal .it .m { font: 400 11.5px var(--mono); color: var(--text3); }
+  .pal .ft { display: flex; gap: 14px; padding: 10px 16px; border-top: 1px solid var(--line); font: 400 11px var(--mono); color: var(--text3); }
+  .pal mark { background: none; color: var(--accent); }
+</style></head>
+<body><div class="win">
+  <div data-tb="passwords"></div>
+  <div class="body" style="opacity:.35">
+    <nav class="side"><div data-nav="passwords"></div></nav>
+    <section class="list"><div class="list-h"><div class="row-h"><h2>Passwords</h2></div></div></section>
+    <section class="detail"></section>
+  </div>
+  <div data-status></div>
+  <div class="pal">
+    <div class="in"><span style="color:var(--accent)">›</span><span>git</span><span style="width:1.5px;height:20px;background:var(--accent);margin-left:-6px"></span><span class="m" style="margin-left:auto;font-size:11px;color:var(--text3)">7 results</span></div>
+    <div class="grp">passwords</div>
+    <div class="it on"><div class="glyph">G</div><span><mark>Git</mark>Hub</span><span class="m">octo-dev</span><span class="rt"><span class="key"><b>↵</b>open</span><span class="key"><b>⌘C</b>copy</span><span class="key"><b>⌘T</b>code</span></span></div>
+    <div class="it"><div class="glyph">G</div><span><mark>Git</mark>Lab (old)</span><span class="m">sam.r</span></div>
+    <div class="grp">ssh hosts</div>
+    <div class="it"><div class="glyph"><i data-i="server" data-size="12"></i></div><span><mark>git</mark>ea-home</span><span class="m">admin@192.168.1.40</span><span class="rt"><span class="key"><b>⌘↵</b>open in terminal</span></span></div>
+    <div class="grp">ssh keys</div>
+    <div class="it"><div class="glyph"><i data-i="sshkey" data-size="12"></i></div><span><mark>git</mark>hub-signing</span><span class="m">ed25519</span></div>
+    <div class="grp">actions</div>
+    <div class="it"><div class="glyph"><i data-i="wand" data-size="12"></i></div><span>Generate a password</span><span class="rt"><span class="m">⌘G</span></span></div>
+    <div class="it"><div class="glyph"><i data-i="terminal" data-size="12"></i></div><span>Write ~/.ssh/config</span><span class="rt"><span class="m">3 pending</span></span></div>
+    <div class="it"><div class="glyph"><i data-i="lock" data-size="12"></i></div><span>Lock vault</span><span class="rt"><span class="m">⌘L</span></span></div>
+    <div class="ft"><span>↑↓ move</span><span>↵ run</span><span>⌘C copy password</span><span>esc close</span><span style="margin-left:auto">fuzzy: title, user, url, tag, host</span></div>
+  </div>
+</div></body></html>

@@ -21,3 +21,24 @@ addEventListener('DOMContentLoaded', () => {
     el.innerHTML = Array.from({ length: n }, (_, i) => `<i class="dz ${i < on ? 'd-' + tone : 'off'}" style="width:${w}px;height:${h}px"></i>`).join('');
   });
 });
+
+// Shared chrome: <div data-chrome="passwords|keys|hosts|backups|settings"></div> before the body,
+// and <div data-status></div> after it.
+(function () {
+  const NAV = [['passwords', 'key', 'Passwords', '⌘1'], ['keys', 'sshkey', 'SSH Keys', '⌘2'], ['hosts', 'server', 'SSH Hosts', '⌘3'], ['backups', 'archive', 'Backups', '⌘4'], ['settings', 'settings', 'Settings', '⌘,']];
+  document.addEventListener('DOMContentLoaded', () => {}, { once: true });
+  window.wardChrome = function () {
+    document.querySelectorAll('[data-tb]').forEach(el => {
+      el.outerHTML = `<div class="tb"><div class="lights"><span></span><span></span><span></span></div>
+        <div class="tb-brand"><span data-mark></span><b>Wardlight</b><span class="crumb">/ ${el.dataset.tb}</span></div>
+        <div class="tb-search"><i data-i="search" data-size="14"></i>Go to anything, run any action<kbd>⌘K</kbd></div>
+        <div class="tb-right"><span class="key"><b>⌘L</b>lock</span></div></div>`;
+    });
+    document.querySelectorAll('[data-nav]').forEach(el => {
+      el.outerHTML = NAV.map(([k, ic, label, sc]) => `<div class="nav${k === el.dataset.nav ? ' on' : ''}"><i data-i="${ic}"></i><span>${label}</span><span class="k">${sc}</span></div>`).join('');
+    });
+    document.querySelectorAll('[data-status]').forEach(el => {
+      el.outerHTML = `<div class="status"><span class="ok">●</span><span>vault.ward · 31 items · saved 2m ago</span><span>backup 09:12</span><span class="grow"></span>${el.dataset.status || ''}<span>auto-lock 9:12</span></div>`;
+    });
+  };
+})();

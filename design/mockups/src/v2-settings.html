@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Wardlight v2: Settings</title><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=block" rel="stylesheet"><link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="ward.css"><script src="mock.js"></script><script src="ward.js"></script>
+<style>
+  .sets { margin: 6px 40px 30px; }
+  .sec { font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text3); padding: 22px 0 6px; }
+  .r .hint { font-size: 12px; color: var(--text3); margin-top: 2px; }
+  .sw.off { background: var(--line2); } .sw.off::after { right: auto; left: 2px; background: var(--text3); }
+  .sw2 { width: 32px; height: 18px; border-radius: 99px; background: var(--accent); position: relative; display: inline-block; }
+  .sw2::after { content: ""; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent-ink); }
+  .sw2.off { background: var(--line2); } .sw2.off::after { right: auto; left: 2px; background: var(--text3); }
+  .sws { display: flex; gap: 8px; } .sws span { width: 22px; height: 22px; border-radius: 50%; display: inline-block; }
+  .sws span.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text); }
+</style></head>
+<body><div class="win">
+  <div data-tb="settings"></div>
+  <div class="body">
+    <nav class="side"><div data-nav="settings"></div></nav>
+    <section class="detail" style="border-radius:18px 0 0 0">
+      <div class="hero" style="text-align:left;justify-items:start;padding:28px 40px 4px"><h1 style="margin:0">Settings</h1><div class="sub2">stored next to the vault, readable before unlock · nothing secret here</div></div>
+      <div class="sets">
+        <div class="sec">appearance</div>
+        <div class="r"><span class="k">theme</span><span class="v"><div class="seg"><span class="on">System</span><span>Light</span><span>Dark</span></div></span><span></span></div>
+        <div class="r"><span class="k">look</span><span class="v"><div class="seg"><span class="on">Native</span><span>Lumen</span><span>macOS</span><span>Windows</span><span>GNOME</span></div></span><span></span></div>
+        <div class="r"><span class="k">accent</span><span class="v sws"><span class="on" style="background:#AEBBFF"></span><span style="background:#3B82F6"></span><span style="background:#8B5CF6"></span><span style="background:#22C55E"></span><span style="background:#F59E0B"></span><span style="background:#F43F5E"></span><span class="mono faint" style="width:auto;height:auto;font-size:11px;margin-left:6px;align-self:center">ward</span></span><span></span></div>
+        <div class="r"><span class="k">key hints</span><span class="v">Show single-key shortcuts next to actions<div class="hint">C copy, T code, R reveal… Holding ⌘ shows them anyway.</div></span><span><span class="sw2"></span></span></div>
+        <div class="sec">security</div>
+        <div class="r"><span class="k">auto-lock</span><span class="v"><div class="seg"><span>1 min</span><span>5 min</span><span class="on">10 min</span><span>30 min</span><span>never</span></div></span><span></span></div>
+        <div class="r"><span class="k">on sleep</span><span class="v">Lock when the computer sleeps</span><span><span class="sw2"></span></span></div>
+        <div class="r"><span class="k">clipboard</span><span class="v"><div class="seg"><span>15 s</span><span class="on">30 s</span><span>60 s</span><span>never</span></div><div class="hint">Cleared only if it still holds what Wardlight copied.</div></span><span></span></div>
+        <div class="r"><span class="k">this device</span><span class="v">Remember the vault key in the macOS Keychain<div class="hint">Unlock without typing. Your master password itself is never stored.</div></span><span><span class="sw2 off"></span></span></div>
+        <div class="r"><span class="k">master password</span><span class="v veil">argon2id · 64 MiB · 3 passes</span><span class="x"><span class="key">change…</span></span></div>
+        <div class="sec">backups</div>
+        <div class="r"><span class="k">schedule</span><span class="v"><div class="seg"><span>off</span><span class="on">daily</span><span>weekly</span></div></span><span></span></div>
+        <div class="r"><span class="k">folder</span><span class="v mono" style="font-size:13px">~/Documents/Wardlight Backups</span><span class="x"><span class="key">choose…</span></span></div>
+        <div class="r"><span class="k">keep</span><span class="v"><div class="seg"><span>5</span><span class="on">10</span><span>30</span></div></span><span></span></div>
+      </div>
+    </section>
+  </div>
+  <div data-status></div>
+</div></body></html>
