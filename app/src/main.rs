@@ -140,6 +140,7 @@ impl Render for Shell {
             unlocked: s.is_open(),
             crumb: s.open().map(|o| o.section.slug().to_owned()).unwrap_or_default(),
             narrow: s.narrow,
+            compact: window.viewport_size().width < px(1100.),
         };
         let bg = s.chrome.bg;
         let (p1, p2) = (self.panel.clone(), self.panel.clone());

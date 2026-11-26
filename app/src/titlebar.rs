@@ -56,6 +56,8 @@ pub struct BarState {
     pub unlocked: bool,
     pub crumb: String,
     pub narrow: bool,
+    /// Medium-width window: no breadcrumb, shorter search trigger.
+    pub compact: bool,
 }
 
 fn c(hex: u32) -> Rgba {
@@ -98,7 +100,7 @@ fn brand(st: &BarState) -> impl IntoElement {
         .when(!st.narrow, |d| {
             d.child(div().text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(c(st.chrome.fg)).child("Wardlight"))
         })
-        .when(!st.crumb.is_empty() && !st.narrow, |d| {
+        .when(!st.crumb.is_empty() && !st.narrow && !st.compact, |d| {
             d.child(
                 div()
                     .font_family(mono())
@@ -117,7 +119,13 @@ fn search(st: &BarState, on: impl Fn(&mut Window, &mut App) + 'static) -> impl I
         .items_center()
         .gap(px(8.))
         .h(px(26.))
-        .w(px(if st.narrow { 150. } else { 360. }))
+        .w(px(if st.narrow {
+            150.
+        } else if st.compact {
+            260.
+        } else {
+            360.
+        }))
         .px(px(10.))
         .rounded(px(8.))
         .border_1()
@@ -320,8 +328,6 @@ pub fn bar(
         .pl(left_pad)
         .relative()
         .bg(c(st.chrome.bg))
-        .border_b_1()
-        .border_color(c(st.chrome.line))
         .when(variant == Variant::Linux && csd && floating, |d| d.rounded_t(px(10.)))
         .child(brand(st))
         .child(div().flex_1())
