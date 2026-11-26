@@ -1,0 +1,80 @@
+//! `--demo`: a fake vault for screenshots and trying the app. Nothing here is
+//! a real credential: the companies are fictional or generic, the passwords
+//! are random, and the TOTP secrets are made-up base32.
+
+use wardlight_vault::generator::{self, PasswordRules, Recipe};
+use wardlight_vault::time::now_ms;
+use wardlight_vault::{Entry, Hidden, SshHost, Vault};
+
+pub const PASSWORD: &str = "wardlight-demo";
+
+const DAY: i64 = 86_400_000;
+
+#[allow(clippy::too_many_arguments)]
+fn entry(title: &str, user: &str, url: &str, folder: &str, tags: &[&str], totp: Option<&str>, fav: bool, age_days: i64) -> Entry {
+    let mut e = Entry::new(title);
+    e.username = user.into();
+    e.url = url.into();
+    e.folder = (!folder.is_empty()).then(|| folder.into());
+    e.tags = tags.iter().map(|t| t.to_string()).collect();
+    e.favorite = fav;
+    e.password = generator::generate(&Recipe::Password(PasswordRules { length: 20, ..PasswordRules::default() }));
+    if let Some(t) = totp {
+        e.totp = Hidden::new(t);
+    }
+    e.created_at = now_ms() - age_days * DAY;
+    e.updated_at = now_ms() - (age_days / 3) * DAY;
+    e
+}
+
+pub fn vault() -> Vault {
+    let mut entries = vec![
+        entry("GitHub", "octo-dev", "https://github.com/login", "work", &["2fa", "work"], Some("JBSWY3DPEHPK3PXP"), true, 420),
+        entry("Proton Mail", "sam@proton.me", "https://mail.proton.me", "personal", &["2fa", "email"], Some("KRUGS4ZANFZSAYJA"), true, 900),
+        entry(
+            "AWS root account",
+            "ops@northwind.dev",
+            "https://console.aws.amazon.com",
+            "infra",
+            &["2fa", "critical"],
+            Some("MFRGGZDFMZTWQ2LK"),
+            false,
+            600,
+        ),
+        entry("Bank of Example", "sam.rivera", "https://bank.example", "finance", &["money"], None, false, 1200),
+        entry("Figma", "sam@northwind.dev", "https://figma.com", "work", &["design"], None, false, 300),
+        entry("Hetzner Cloud", "northwind-ops", "https://console.hetzner.cloud", "infra", &["2fa"], Some("GEZDGNBVGY3TQOJQ"), false, 500),
+        entry("Linear", "sam@northwind.dev", "https://linear.app", "work", &[], None, false, 200),
+        entry("Namecheap", "northwind", "https://namecheap.com", "infra", &["legacy"], None, false, 1500),
+        entry("Office Wi-Fi", "northwind-5g", "", "work", &["shared"], None, false, 700),
+        entry("Fastmail", "sam@fastmail.example", "https://fastmail.com", "personal", &["email"], None, false, 340),
+        entry("Grafana Cloud", "ops@northwind.dev", "https://grafana.com", "infra", &["monitoring"], None, false, 150),
+        entry("Steam", "samr_plays", "https://store.steampowered.com", "personal", &["games"], Some("ONSWG4TFOQ2DGNZW"), false, 2100),
+    ];
+    entries[0].notes = Hidden::new("Recovery codes are in the safe, envelope 3. Org owner for northwind and northwind-labs.");
+    // Two entries share a password, so "reused" shows up.
+    let shared = entries[7].password.clone();
+    entries[8].password = shared;
+    for (i, e) in entries.iter_mut().enumerate().take(3) {
+        for n in 0..(3 - i) {
+            e.remember(generator::generate(&Recipe::default()), e.created_at + (n as i64 + 1) * 40 * DAY);
+        }
+    }
+    let host = |alias: &str, hostname: &str, user: &str, port: u16, jump: &str, tags: &[&str]| SshHost {
+        alias: alias.into(),
+        hostname: hostname.into(),
+        user: user.into(),
+        port,
+        jump_host: jump.into(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..SshHost::default()
+    };
+    let ssh_hosts = vec![
+        host("bastion", "bastion.northwind.dev", "sam", 2222, "", &["prod"]),
+        host("prod-api", "10.20.0.14", "deploy", 22, "bastion", &["prod"]),
+        host("prod-db", "10.20.0.31", "postgres", 22, "bastion", &["prod"]),
+        host("staging-web", "staging.northwind.dev", "deploy", 22, "", &["staging"]),
+        host("nas", "192.168.1.20", "admin", 22, "", &["home-lab"]),
+    ];
+    Vault { entries, ssh_hosts, folders: vec!["work".into(), "personal".into(), "finance".into(), "infra".into()], ..Vault::default() }
+}

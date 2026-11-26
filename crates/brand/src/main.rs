@@ -134,7 +134,16 @@ fn mark_pngs(root: &Path, db: &Arc<usvg::fontdb::Database>) -> Res<()> {
     let out = brand.join("png");
     fs::create_dir_all(&out)?;
     let opt = options(root, db, &brand);
-    for (name, px) in [("mark-16", 16), ("mark-16-dark", 16), ("mark-16", 32), ("mark-16-dark", 32), ("mark", 64), ("mark-dark", 64), ("mark", 256), ("mark-dark", 256)] {
+    for (name, px) in [
+        ("mark-16", 16),
+        ("mark-16-dark", 16),
+        ("mark-16", 32),
+        ("mark-16-dark", 32),
+        ("mark", 64),
+        ("mark-dark", 64),
+        ("mark", 256),
+        ("mark-dark", 256),
+    ] {
         render(&brand.join(format!("{name}.svg")), px, Some(px), &opt)?.save_png(out.join(format!("{name}@{px}.png")))?;
     }
     for name in ["wordmark", "wordmark-dark"] {

@@ -1,0 +1,34 @@
+[package]
+name = "wardlight"
+description = "A small glowing ward that keeps your keys: passwords, one-time codes and SSH keys in one encrypted vault."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "wardlight"
+
+[dependencies]
+gpui = "0.2.2"
+lumen-gpui = { path = "../../lumen/crates/lumen-gpui" }
+wardlight-vault.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+arboard = "3"
+directories = "5"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+rfd = "0.15"
+
+[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# `cargo bundle` (macOS .app with the icon, Linux .deb with the desktop file).
+[package.metadata.bundle]
+name = "Wardlight"
+identifier = "dev.wardlight.Wardlight"
+icon = ["../assets/icon/macos/Wardlight.icns", "../assets/icon/linux/hicolor/512x512/apps/wardlight.png", "../assets/icon/linux/hicolor/128x128/apps/wardlight.png", "../assets/icon/linux/hicolor/32x32/apps/wardlight.png"]
+category = "public.app-category.utilities"
+short_description = "Passwords and SSH keys in one encrypted vault"
+copyright = "MIT OR Apache-2.0"
+osx_minimum_system_version = "12.0"

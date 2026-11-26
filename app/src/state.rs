@@ -1,0 +1,447 @@
+//! The whole app's state. It lives inside the lumen view; the GPUI shell
+//! reads it for the title bar and drives the timers.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use uuid::Uuid;
+use wardlight_vault::search::SortBy;
+use wardlight_vault::time::now_ms;
+use wardlight_vault::{Entry, Error, KdfParams, Session, Vault, VaultFile};
+use zeroize::Zeroizing;
+
+use crate::clip::Clip;
+use crate::config::{Paths, Settings, ThemePref};
+use crate::keychain;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Passwords,
+    SshKeys,
+    SshHosts,
+    Backups,
+    Settings,
+}
+
+impl Section {
+    pub const ALL: [Section; 5] = [Section::Passwords, Section::SshKeys, Section::SshHosts, Section::Backups, Section::Settings];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Passwords => "Passwords",
+            Section::SshKeys => "SSH Keys",
+            Section::SshHosts => "SSH Hosts",
+            Section::Backups => "Backups",
+            Section::Settings => "Settings",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Section::Passwords => "passwords",
+            Section::SshKeys => "ssh keys",
+            Section::SshHosts => "ssh hosts",
+            Section::Backups => "backups",
+            Section::Settings => "settings",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Section::Passwords => "key",
+            Section::SshKeys => "key-round",
+            Section::SshHosts => "server",
+            Section::Backups => "archive",
+            Section::Settings => "sliders-horizontal",
+        }
+    }
+
+    pub fn shortcut(self) -> &'static str {
+        match self {
+            Section::Passwords => "1",
+            Section::SshKeys => "2",
+            Section::SshHosts => "3",
+            Section::Backups => "4",
+            Section::Settings => ",",
+        }
+    }
+}
+
+/// The unlock screen's ward: what the tick ring is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ward {
+    Rest,
+    /// Argon2 is running.
+    Deriving {
+        since: f64,
+    },
+    Fail {
+        since: f64,
+    },
+    Success {
+        since: f64,
+    },
+}
+
+type UnlockJob = mpsc::Receiver<Result<(Vault, Session), Error>>;
+type CreateJob = mpsc::Receiver<Result<Session, Error>>;
+
+#[derive(Default)]
+pub struct UnlockForm {
+    pub password: Zeroizing<String>,
+    pub error: Option<String>,
+    pub job: Option<UnlockJob>,
+    /// Decrypted and waiting for the success animation to finish.
+    pub ready: Option<(Vault, Session)>,
+}
+
+#[derive(Default)]
+pub struct CreateForm {
+    pub password: Zeroizing<String>,
+    pub confirm: Zeroizing<String>,
+    pub remember: bool,
+    pub error: Option<String>,
+    pub job: Option<CreateJob>,
+}
+
+/// An entry being edited (or created).
+pub struct Draft {
+    pub entry: Entry,
+    pub is_new: bool,
+    pub password: Zeroizing<String>,
+    pub notes: Zeroizing<String>,
+    pub totp: Zeroizing<String>,
+    pub folder: String,
+    pub error: Option<String>,
+}
+
+impl Draft {
+    pub fn of(e: &Entry, is_new: bool) -> Self {
+        Self {
+            entry: e.clone(),
+            is_new,
+            password: Zeroizing::new(e.password.expose().to_owned()),
+            notes: Zeroizing::new(e.notes.expose().to_owned()),
+            totp: Zeroizing::new(e.totp.expose().to_owned()),
+            folder: e.folder.clone().unwrap_or_default(),
+            error: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct PasswordsView {
+    pub query: String,
+    /// 0 all, 1 favorites, 2 has a one-time code.
+    pub filter: u8,
+    pub sort: u8,
+    pub folder: Option<String>,
+    pub tag: Option<String>,
+    pub selected: Option<Uuid>,
+    pub reveal: bool,
+    pub history_open: bool,
+    pub draft: Option<Draft>,
+    /// Narrow layout: showing the detail pane.
+    pub detail: bool,
+    pub confirm_delete: bool,
+    /// When the list (re)appeared, for the staggered entrance.
+    pub shown_at: f64,
+}
+
+impl PasswordsView {
+    pub fn sort_by(&self) -> SortBy {
+        match self.sort {
+            1 => SortBy::Updated,
+            2 => SortBy::Created,
+            _ => SortBy::Title,
+        }
+    }
+}
+
+pub struct Open {
+    pub vault: Vault,
+    pub session: Session,
+    pub section: Section,
+    pub pw: PasswordsView,
+    pub saved_at: i64,
+    pub save_error: Option<String>,
+}
+
+pub enum Phase {
+    Onboarding(CreateForm),
+    Locked(UnlockForm),
+    Open(Box<Open>),
+}
+
+/// Colors for the GPUI title bar, taken from the active lumen theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chrome {
+    pub dark: bool,
+    pub bg: u32,
+    pub fg: u32,
+    pub muted: u32,
+    pub line: u32,
+    pub field: u32,
+    pub accent: u32,
+    pub ok: u32,
+    pub core: u32,
+}
+
+pub struct App {
+    pub paths: Paths,
+    pub file: VaultFile,
+    pub settings: Settings,
+    pub phase: Phase,
+    pub ward: Ward,
+    pub clip: Clip,
+    pub activity: Rc<Cell<Instant>>,
+    pub chrome: Chrome,
+    pub palette: bool,
+    pub demo: bool,
+    /// The light/dark preference changed; the shell rebuilds the view.
+    pub theme_changed: bool,
+    /// Last applied theme preference (to notice changes).
+    pub applied_theme: ThemePref,
+    /// Narrow window, set by the view each frame (the title bar reads it).
+    pub narrow: bool,
+}
+
+impl App {
+    pub fn new(paths: Paths, demo: bool) -> Self {
+        let settings = Settings::load(&paths.settings);
+        let file = VaultFile::new(&paths.vault);
+        let phase = if file.exists() { Phase::Locked(UnlockForm::default()) } else { Phase::Onboarding(CreateForm::default()) };
+        Self {
+            applied_theme: settings.theme,
+            paths,
+            file,
+            settings,
+            phase,
+            ward: Ward::Rest,
+            clip: Clip::new(),
+            activity: Rc::new(Cell::new(Instant::now())),
+            chrome: Chrome::default(),
+            palette: false,
+            demo,
+            theme_changed: false,
+            narrow: false,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.phase, Phase::Open(_))
+    }
+
+    pub fn open(&self) -> Option<&Open> {
+        match &self.phase {
+            Phase::Open(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    pub fn open_mut(&mut self) -> Option<&mut Open> {
+        match &mut self.phase {
+            Phase::Open(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    pub fn save_settings(&mut self) {
+        let _ = self.settings.save(&self.paths.settings);
+    }
+
+    /// Starts deriving the key on a worker thread.
+    pub fn start_unlock(&mut self, now: f64) {
+        let Phase::Locked(form) = &mut self.phase else { return };
+        if form.job.is_some() || form.password.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let file = self.file.clone();
+        let pw = Zeroizing::new(form.password.as_str().to_owned());
+        std::thread::spawn(move || {
+            let _ = tx.send(file.unlock(&pw));
+        });
+        form.job = Some(rx);
+        form.error = None;
+        self.ward = Ward::Deriving { since: now };
+    }
+
+    /// Unlocks with the key saved in the OS keychain.
+    pub fn unlock_with_keychain(&mut self, now: f64) -> bool {
+        let Some(raw) = keychain::load(self.file.path()) else { return false };
+        match self.file.unlock_with_key(&raw) {
+            Ok(done) => {
+                if let Phase::Locked(form) = &mut self.phase {
+                    form.ready = Some(done);
+                }
+                self.ward = Ward::Success { since: now };
+                true
+            }
+            Err(_) => {
+                // Stale key (password changed elsewhere): forget it.
+                keychain::forget(self.file.path());
+                false
+            }
+        }
+    }
+
+    pub fn keychain_available(&self) -> bool {
+        self.settings.remember_device && !self.demo
+    }
+
+    /// Polls background work; call every frame. Returns true while busy.
+    pub fn poll(&mut self, now: f64) -> bool {
+        let mut opened: Option<(Vault, Session)> = None;
+        let mut created: Option<(Session, bool)> = None;
+        let busy = match &mut self.phase {
+            Phase::Locked(form) => {
+                if let Some(rx) = &form.job {
+                    match rx.try_recv() {
+                        Ok(Ok(done)) => {
+                            form.job = None;
+                            form.ready = Some(done);
+                            form.password = Zeroizing::default();
+                            self.ward = Ward::Success { since: now };
+                        }
+                        Ok(Err(e)) => {
+                            form.job = None;
+                            form.password = Zeroizing::default();
+                            form.error = Some(match e {
+                                Error::WrongPassword => "That's not the master password.".into(),
+                                other => other.to_string(),
+                            });
+                            self.ward = Ward::Fail { since: now };
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => form.job = None,
+                    }
+                }
+                // Let the flare play, then open.
+                if let Ward::Success { since } = self.ward
+                    && now - since > 0.55
+                {
+                    opened = form.ready.take();
+                }
+                form.job.is_some() || matches!(self.ward, Ward::Success { .. } | Ward::Fail { .. } | Ward::Deriving { .. })
+            }
+            Phase::Onboarding(form) => {
+                if let Some(rx) = &form.job {
+                    match rx.try_recv() {
+                        Ok(Ok(session)) => {
+                            form.job = None;
+                            created = Some((session, form.remember));
+                        }
+                        Ok(Err(e)) => {
+                            form.job = None;
+                            form.error = Some(e.to_string());
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => form.job = None,
+                    }
+                }
+                form.job.is_some()
+            }
+            Phase::Open(_) => false,
+        };
+        if let Some((vault, session)) = opened {
+            self.enter(vault, session, now);
+        }
+        if let Some((session, remember)) = created {
+            if remember {
+                self.settings.remember_device = true;
+                self.save_settings();
+            }
+            self.enter(Vault::default(), session, now);
+        }
+        busy
+    }
+
+    pub fn start_create(&mut self) {
+        let Phase::Onboarding(form) = &mut self.phase else { return };
+        if form.job.is_some() {
+            return;
+        }
+        if form.password.chars().count() < 8 {
+            form.error = Some("Use at least 8 characters. A few random words work well.".into());
+            return;
+        }
+        if *form.password != *form.confirm {
+            form.error = Some("The two passwords don't match.".into());
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let file = self.file.clone();
+        let pw = Zeroizing::new(form.password.as_str().to_owned());
+        std::thread::spawn(move || {
+            let _ = tx.send(file.create(&pw, KdfParams::DEFAULT, &Vault::default()));
+        });
+        form.job = Some(rx);
+        form.error = None;
+    }
+
+    fn enter(&mut self, vault: Vault, session: Session, _now: f64) {
+        if self.settings.remember_device && !self.demo && keychain::load(self.file.path()).is_none() {
+            let _ = keychain::store(self.file.path(), &session.key().to_raw());
+        }
+        let selected = vault.entries.iter().find(|e| e.favorite).or(vault.entries.first()).map(|e| e.id);
+        self.phase = Phase::Open(Box::new(Open {
+            vault,
+            session,
+            section: Section::Passwords,
+            pw: PasswordsView { selected, ..PasswordsView::default() },
+            // When the file was last written, not "now".
+            saved_at: std::fs::metadata(self.file.path())
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or_else(now_ms),
+            save_error: None,
+        }));
+        self.ward = Ward::Rest;
+        self.activity.set(Instant::now());
+    }
+
+    /// Locks: drops the decrypted vault and the key (both zeroize on drop)
+    /// and clears the clipboard if it still holds a secret we copied.
+    pub fn lock(&mut self) {
+        if !self.is_open() {
+            return;
+        }
+        self.clip.clear_if_ours();
+        self.palette = false;
+        self.phase = Phase::Locked(UnlockForm::default());
+        self.ward = Ward::Rest;
+    }
+
+    /// Writes the vault after a change.
+    pub fn persist(&mut self) {
+        let file = self.file.clone();
+        if let Some(o) = self.open_mut() {
+            match file.save(&o.session, &o.vault) {
+                Ok(()) => {
+                    o.saved_at = now_ms();
+                    o.save_error = None;
+                }
+                Err(e) => o.save_error = Some(e.to_string()),
+            }
+        }
+    }
+
+    pub fn copy(&mut self, value: &str, what: &str) -> Result<(), String> {
+        let after = Duration::from_secs(self.settings.clipboard_clear_s as u64);
+        self.clip.copy(value, what, after)
+    }
+
+    /// Seconds of inactivity left before auto-lock, if enabled.
+    pub fn lock_in(&self) -> Option<Duration> {
+        if self.settings.auto_lock_min == 0 || !self.is_open() {
+            return None;
+        }
+        let limit = Duration::from_secs(self.settings.auto_lock_min as u64 * 60);
+        Some(limit.saturating_sub(self.activity.get().elapsed()))
+    }
+}

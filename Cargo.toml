@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/vault", "crates/brand"]
+members = ["crates/vault", "crates/brand", "app"]
+default-members = ["app"]
 
 [workspace.package]
 version = "0.1.0"

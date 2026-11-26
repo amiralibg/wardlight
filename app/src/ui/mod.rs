@@ -1,0 +1,188 @@
+//! The lumen side of Wardlight: everything under the title bar.
+
+pub mod kit;
+mod passwords;
+mod placeholder;
+mod shell;
+mod unlock;
+
+use lumen_gpui::lumen_core::widgets::Command;
+use lumen_gpui::lumen_core::{Accent, Color, Look, Mode, Token, Ui};
+
+use crate::config::{AccentPref, LookPref};
+use crate::state::{App, Phase, Section};
+
+/// How much room the window has (the lumen demos' responsive pattern):
+/// wide shows every pane, medium collapses the sidebar to an icon rail,
+/// narrow shows one pane at a time with a back button.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    Wide,
+    Medium,
+    Narrow,
+}
+
+impl Fit {
+    pub fn of(ui: &Ui) -> Fit {
+        let w = ui.screen_size().x;
+        if w >= 1040.0 {
+            Fit::Wide
+        } else if w >= 680.0 {
+            Fit::Medium
+        } else {
+            Fit::Narrow
+        }
+    }
+}
+
+/// The base look with Wardlight's near-black dark canvas and cool light one.
+pub fn ward_look(pref: LookPref) -> Look {
+    let mut look = match pref {
+        LookPref::Native => Look::native(),
+        LookPref::Lumen => Look::lumen(),
+        LookPref::Mac => Look::mac(),
+        LookPref::Windows => Look::windows(),
+        LookPref::Gnome => Look::gnome(),
+    };
+    let d = look.neutrals_mut(Mode::Dark);
+    d.background = Color::hex(0x030304);
+    d.surface = Color::hex(0x0B0B0E);
+    d.surface_raised = Color::hex(0x131317);
+    d.surface_muted = Color::hex(0x0F0F12);
+    d.track = Color::hex(0x1A1A1F);
+    d.border_subtle = Color::rgba(1.0, 1.0, 1.0, 0.07);
+    d.border = Color::rgba(1.0, 1.0, 1.0, 0.12);
+    d.text_secondary = Color::hex(0x959BAD);
+    d.text_muted = Color::hex(0x80869B);
+    let l = look.neutrals_mut(Mode::Light);
+    l.background = Color::hex(0xECEEF3);
+    l.surface = Color::hex(0xFFFFFF);
+    l.surface_muted = Color::hex(0xF6F7FA);
+    l.text_secondary = Color::hex(0x5B6072);
+    l.text_muted = Color::hex(0x666B7C);
+    look
+}
+
+fn accent(pref: AccentPref, mode: Mode) -> Accent {
+    match pref {
+        AccentPref::Ward => Accent::Custom(if mode == Mode::Dark { 0xAEBBFF } else { 0x25306A }),
+        AccentPref::Blue => Accent::Blue,
+        AccentPref::Violet => Accent::Violet,
+        AccentPref::Green => Accent::Green,
+        AccentPref::Amber => Accent::Amber,
+        AccentPref::Rose => Accent::Rose,
+    }
+}
+
+fn apply_theme(ui: &mut Ui, app: &mut App) {
+    ui.set_look(ward_look(app.settings.look));
+    let want = accent(app.settings.accent, ui.mode());
+    if ui.accent() != want {
+        ui.set_accent(want);
+    }
+    if app.settings.theme != app.applied_theme {
+        app.theme_changed = true;
+    }
+    let hex = |c: Color| c.to_hex() & 0xFF_FFFF;
+    let bg = ui.color(Token::Background);
+    app.chrome = crate::state::Chrome {
+        dark: ui.mode() == Mode::Dark,
+        bg: hex(ui.color(Token::Background)),
+        fg: hex(ui.color(Token::Foreground)),
+        muted: hex(ui.color(Token::TextMuted)),
+        line: hex(bg.over(ui.color(Token::BorderSubtle))),
+        field: hex(bg.over(ui.color(Token::Border))),
+        accent: hex(ui.color(Token::Accent)),
+        ok: hex(ui.color(Token::Success)),
+        core: hex(kit::core(ui)),
+    };
+}
+
+const COMMANDS: &[Command<'static>] = &[
+    Command::new("go-passwords", "Go to Passwords"),
+    Command::new("go-keys", "Go to SSH Keys"),
+    Command::new("go-hosts", "Go to SSH Hosts"),
+    Command::new("go-backups", "Go to Backups"),
+    Command::new("go-settings", "Go to Settings"),
+    Command::new("new-entry", "New password"),
+    Command::new("lock", "Lock vault"),
+];
+
+/// The whole lumen view.
+pub fn root(ui: &mut Ui, app: &mut App) {
+    apply_theme(ui, app);
+    let now = ui.time();
+    if app.poll(now) {
+        ui.request_repaint_after(1.0 / 60.0);
+    }
+    let fit = Fit::of(ui);
+    app.narrow = fit == Fit::Narrow;
+    match app.phase {
+        Phase::Onboarding(_) => unlock::create(ui, app),
+        Phase::Locked(_) => unlock::unlock(ui, app),
+        Phase::Open(_) => main(ui, app, fit),
+    }
+}
+
+fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
+    shortcuts(ui, app);
+    let Some(section) = app.open().map(|o| o.section) else { return };
+    ui.column().fill().show(|ui| {
+        ui.row().fill().show(|ui| {
+            shell::sidebar(ui, app, fit);
+            match section {
+                Section::Passwords => passwords::view(ui, app, fit),
+                other => placeholder::view(ui, other),
+            }
+        });
+        shell::status_bar(ui, app);
+    });
+    let mut open = app.palette;
+    if let Some(cmd) = ui.command_palette("palette", &mut open, COMMANDS).placeholder("Go to anything, run any action").show() {
+        run_command(app, cmd);
+        open = false;
+    }
+    app.palette = open;
+}
+
+fn run_command(app: &mut App, cmd: &str) {
+    let go = |app: &mut App, s| {
+        if let Some(o) = app.open_mut() {
+            o.section = s;
+        }
+    };
+    match cmd {
+        "go-passwords" => go(app, Section::Passwords),
+        "go-keys" => go(app, Section::SshKeys),
+        "go-hosts" => go(app, Section::SshHosts),
+        "go-backups" => go(app, Section::Backups),
+        "go-settings" => go(app, Section::Settings),
+        "new-entry" => {
+            go(app, Section::Passwords);
+            passwords::new_entry(app);
+        }
+        "lock" => app.lock(),
+        _ => {}
+    }
+}
+
+fn shortcuts(ui: &mut Ui, app: &mut App) {
+    if ui.shortcut_pressed('k') {
+        app.palette = !app.palette;
+    }
+    if ui.shortcut_pressed('l') {
+        app.lock();
+        return;
+    }
+    if ui.shortcut_pressed('n') {
+        run_command(app, "new-entry");
+    }
+    for s in Section::ALL {
+        let ch = s.shortcut().chars().next().unwrap();
+        if ui.shortcut_pressed(ch)
+            && let Some(o) = app.open_mut()
+        {
+            o.section = s;
+        }
+    }
+}

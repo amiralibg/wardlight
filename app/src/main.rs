@@ -1,0 +1,244 @@
+//! Wardlight: a desktop password manager and SSH manager.
+//!
+//! ```sh
+//! cargo run --release                 # your vault in the platform data dir
+//! cargo run --release -- --demo       # a throwaway demo vault (password: wardlight-demo)
+//! WARDLIGHT_TITLEBAR=windows cargo run -- --demo   # preview another OS's title bar
+//! ```
+
+mod clip;
+mod config;
+mod demo;
+mod keychain;
+mod state;
+mod titlebar;
+mod ui;
+mod util;
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use gpui::{
+    App as GpuiApp, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Render, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, size,
+};
+use lumen_gpui::LumenView;
+use lumen_gpui::lumen_core::Mode;
+
+use config::{Paths, ThemePref};
+use state::App;
+use titlebar::{BarState, Variant};
+
+struct Shell {
+    panel: Entity<LumenView<App>>,
+    variant: Variant,
+    activity: Rc<Cell<Instant>>,
+    /// Monotonic and wall-clock readings at the last tick, to notice sleep.
+    clocks: (Instant, SystemTime),
+    _watch: Subscription,
+    _timer: Task<()>,
+}
+
+fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenView<App>> {
+    let mode = match app.settings.theme {
+        ThemePref::System => None,
+        ThemePref::Light => Some(Mode::Light),
+        ThemePref::Dark => Some(Mode::Dark),
+    };
+    cx.new(|cx| {
+        let view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default()));
+        match mode {
+            Some(m) => view.mode(m),
+            None => view,
+        }
+    })
+}
+
+impl Shell {
+    fn new(app: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let activity = app.activity.clone();
+        let panel = build_panel(app, window, cx);
+        let watch = Self::watch(&panel, window, cx);
+        let timer = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(1000)).await;
+                if this.update_in(cx, |shell, window, cx| shell.tick(window, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        panel.read(cx).focus_handle().focus(window);
+        Self { panel, variant: Variant::detect(), activity, clocks: (Instant::now(), SystemTime::now()), _watch: watch, _timer: timer }
+    }
+
+    fn watch(panel: &Entity<LumenView<App>>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        cx.observe_in(panel, window, |shell, panel, window, cx| {
+            if panel.read(cx).state().theme_changed {
+                shell.rebuild(window, cx);
+            }
+            cx.notify();
+        })
+    }
+
+    /// The light/dark preference changed: LumenView pins its mode at
+    /// construction, so move the state into a new view.
+    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut taken = None;
+        self.panel.update(cx, |p, cx| {
+            p.update(cx, |app| {
+                app.theme_changed = false;
+                app.applied_theme = app.settings.theme;
+                taken = Some(std::mem::replace(app, App::placeholder()));
+            })
+        });
+        if let Some(app) = taken {
+            self.panel = build_panel(app, window, cx);
+            self._watch = Self::watch(&self.panel, window, cx);
+            self.panel.read(cx).focus_handle().focus(window);
+        }
+    }
+
+    /// Once a second: auto-lock, lock on sleep, clipboard clearing.
+    fn tick(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let (i0, w0) = self.clocks;
+        let mono = i0.elapsed();
+        let wall = SystemTime::now().duration_since(w0).unwrap_or_default();
+        self.clocks = (Instant::now(), SystemTime::now());
+        // The monotonic clock stops during sleep on macOS and Linux; the wall
+        // clock doesn't. A big gap means the machine slept.
+        // TODO: also listen for NSWorkspaceWillSleepNotification / WM_POWERBROADCAST
+        // / logind PrepareForSleep to lock before the lid closes, not after.
+        let slept = wall > mono + Duration::from_secs(15);
+        let s = self.panel.read(cx).state();
+        let lock = s.is_open() && ((slept && s.settings.lock_on_sleep) || s.lock_in().is_some_and(|d| d.is_zero()));
+        let clip_due = s.clip.status().is_some_and(|c| c.secs_left == 0);
+        let counting = s.clip.status().is_some() || s.lock_in().is_some();
+        if lock || clip_due {
+            self.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    if lock {
+                        app.lock();
+                    }
+                    app.clip.tick();
+                })
+            });
+        } else if counting {
+            // Countdowns in the status bar.
+            self.panel.update(cx, |p, cx| p.refresh(cx));
+        }
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.panel.read(cx).state();
+        let st = BarState {
+            chrome: s.chrome,
+            unlocked: s.is_open(),
+            crumb: s.open().map(|o| o.section.slug().to_owned()).unwrap_or_default(),
+            narrow: s.narrow,
+        };
+        let bg = s.chrome.bg;
+        let (p1, p2) = (self.panel.clone(), self.panel.clone());
+        let bar = titlebar::bar(
+            self.variant,
+            &st,
+            window,
+            move |window, cx| {
+                p1.update(cx, |p, cx| p.update(cx, |app| app.palette = app.is_open()));
+                p1.read(cx).focus_handle().focus(window);
+            },
+            move |_, cx| p2.update(cx, |p, cx| p.update(cx, |app| app.lock())),
+        );
+        let act = self.activity.clone();
+        let act_keys = self.activity.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .relative()
+            .bg(rgb(bg))
+            // Any input counts as activity for auto-lock.
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let (a, b, c) = (act.clone(), act.clone(), act.clone());
+                        window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| a.set(Instant::now()));
+                        window.on_mouse_event(move |_: &MouseDownEvent, _, _, _| b.set(Instant::now()));
+                        window.on_mouse_event(move |_: &ScrollWheelEvent, _, _, _| c.set(Instant::now()));
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
+            .capture_key_down(move |_: &KeyDownEvent, _, _| act_keys.set(Instant::now()))
+            .child(bar)
+            .child(div().flex_1().min_h_0().child(self.panel.clone()))
+            .when_some(titlebar::resize_edges(window), |d, edges| d.child(edges))
+    }
+}
+
+impl App {
+    /// A stand-in while the real state moves to a rebuilt view.
+    fn placeholder() -> Self {
+        App::new(Paths::in_dir(&std::env::temp_dir().join("wardlight-placeholder")), true)
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let demo = args.iter().any(|a| a == "--demo");
+    let vault_arg = args.iter().position(|a| a == "--vault").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+
+    let paths = if demo {
+        let dir = std::env::temp_dir().join(format!("wardlight-demo-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let paths = Paths::in_dir(&dir);
+        let file = wardlight_vault::VaultFile::new(&paths.vault);
+        if !file.exists() {
+            // Cheaper KDF settings: this vault holds nothing real.
+            let kdf = wardlight_vault::KdfParams { m_cost_kib: 16 * 1024, t_cost: 2, p_cost: 1 };
+            if let Err(e) = file.create(demo::PASSWORD, kdf, &demo::vault()) {
+                eprintln!("wardlight: couldn't create the demo vault: {e}");
+            }
+        }
+        paths
+    } else if let Some(v) = vault_arg {
+        let dir = v.parent().map(PathBuf::from).unwrap_or_default();
+        Paths { vault: v, ..Paths::in_dir(&dir) }
+    } else {
+        Paths::platform()
+    };
+
+    let variant = Variant::detect();
+    lumen_gpui::application().run(move |cx: &mut GpuiApp| {
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Wardlight".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(12.), px(12.))),
+            }),
+            // Linux: ask the compositor to let us draw the decorations.
+            window_decorations: Some(WindowDecorations::Client),
+            window_min_size: Some(size(px(380.), px(520.))),
+            app_id: Some("wardlight".into()),
+            ..Default::default()
+        };
+        let _ = variant;
+        let window = cx.open_window(options, |window, cx| {
+            let app = App::new(paths.clone(), demo);
+            cx.new(|cx| Shell::new(app, window, cx))
+        });
+        if let Err(e) = window {
+            eprintln!("wardlight: couldn't open a window: {e}");
+            cx.quit();
+        }
+        cx.activate(true);
+    });
+}
