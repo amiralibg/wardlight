@@ -184,7 +184,7 @@ pub fn dither(p: &mut lumen_gpui::lumen_core::paint::Painter, r: Rect, color: Co
     }
 }
 
-/// The detail panel: Surface fill with a rounded top-left corner, filling the rest.
+/// The detail panel: Surface fill with hairlines on its left and top edges, filling the rest.
 pub fn panel<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     let fill = ui.color(Token::Surface);
     let line = ui.color(Token::BorderSubtle);
@@ -195,9 +195,9 @@ pub fn panel<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         CursorIcon::Default,
         true,
         Some(Box::new(move |cx, r| {
-            cx.painter.rrect(r, Corners([18.0, 0.0, 0.0, 0.0]), fill, 0.0, Color::TRANSPARENT);
-            cx.painter.rect(Rect { min: vec2(r.min.x, r.min.y + 18.0), max: vec2(r.min.x + 1.0, r.max.y) }, line);
-            cx.painter.rect(Rect { min: vec2(r.min.x + 18.0, r.min.y), max: vec2(r.max.x, r.min.y + 1.0) }, line);
+            cx.painter.rect(r, fill);
+            cx.painter.rect(Rect { min: r.min, max: vec2(r.min.x + 1.0, r.max.y) }, line);
+            cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line);
         })),
     );
     let out = f(ui);

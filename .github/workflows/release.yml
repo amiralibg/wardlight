@@ -1,0 +1,145 @@
+# Builds Wardlight for macOS, Windows and Linux and publishes a GitHub
+# release when a version tag is pushed:
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# The tag must match `version` in Cargo.toml. Run it by hand (Actions → Release
+# → Run workflow) to get the build artifacts without publishing anything.
+#
+# Wardlight depends on lumen by path (../lumen), so lumen is checked out next
+# to it at LUMEN_REF. Bump LUMEN_REF when Wardlight needs a newer lumen.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: always
+  LUMEN_REPO: amiralibg/lumen
+  LUMEN_REF: 0b0f79e4b96898f9c614795bffbd99d3842a3096
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04
+            name: linux
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: wardlight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: wardlight
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LUMEN_REPO }}
+          ref: ${{ env.LUMEN_REF }}
+          path: lumen
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wardlight
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: >
+          sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libasound2-dev
+          libssl-dev libzstd-dev libvulkan-dev libgtk-3-dev libdbus-1-dev
+
+      - name: Version
+        id: v
+        run: |
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$cargo_version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME doesn't match version $cargo_version in Cargo.toml"
+              exit 1
+            fi
+          else
+            version="$cargo_version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: cargo test --workspace --exclude wardlight
+
+      - name: macOS app and disk image (universal)
+        if: runner.os == 'macOS'
+        run: scripts/bundle-macos.sh --universal --version "${{ steps.v.outputs.version }}"
+
+      - name: Windows zip
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --release -p wardlight
+          mkdir -p dist/Wardlight
+          cp target/release/wardlight.exe dist/Wardlight/Wardlight.exe
+          cp README.md dist/Wardlight/ 2>/dev/null || true
+          cd dist && 7z a -tzip "Wardlight-${{ steps.v.outputs.version }}-windows-x64.zip" Wardlight >/dev/null
+
+      - name: Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release -p wardlight
+          root="dist/wardlight-${{ steps.v.outputs.version }}"
+          mkdir -p "$root/share/applications" "$root/bin"
+          cp target/release/wardlight "$root/bin/"
+          cp assets/icon/linux/wardlight.desktop "$root/share/applications/"
+          cp -r assets/icon/linux/hicolor "$root/share/icons-hicolor"
+          mkdir -p "$root/share/icons" && mv "$root/share/icons-hicolor" "$root/share/icons/hicolor"
+          cat > "$root/install.sh" <<'EOF'
+          #!/bin/sh
+          # Installs into ~/.local (or the prefix given as $1).
+          set -eu
+          prefix="${1:-$HOME/.local}"
+          here=$(cd "$(dirname "$0")" && pwd)
+          mkdir -p "$prefix/bin" "$prefix/share"
+          cp "$here/bin/wardlight" "$prefix/bin/"
+          cp -r "$here/share/applications" "$here/share/icons" "$prefix/share/"
+          echo "installed to $prefix"
+          EOF
+          chmod +x "$root/install.sh"
+          tar -C dist -czf "dist/wardlight-${{ steps.v.outputs.version }}-linux-x86_64.tar.gz" "wardlight-${{ steps.v.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wardlight-${{ matrix.name }}
+          path: |
+            wardlight/dist/*.dmg
+            wardlight/dist/*.zip
+            wardlight/dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Wardlight ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --notes "The macOS build is ad-hoc signed, not notarized. After dragging Wardlight to Applications, run once: \`xattr -dr com.apple.quarantine /Applications/Wardlight.app\`"
