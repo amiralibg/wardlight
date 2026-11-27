@@ -375,6 +375,13 @@ fn main() {
                 let (section, extra) = o.split_once(':').unwrap_or((o.as_str(), ""));
                 app.open_at = state::Section::ALL.into_iter().find(|s| s.slug().replace(' ', "-") == section || s.name().eq_ignore_ascii_case(section));
                 app.auto_write = extra == "write";
+                if let Some(q) = extra.strip_prefix("palette") {
+                    app.palette = true;
+                    app.palette_query = q.trim_start_matches('=').to_owned();
+                }
+                if extra == "generate" {
+                    app.generator.show(false);
+                }
                 app.picked = import_arg.clone().map(|p| (state::PickFor::BackupImport, Some(p)));
                 app.auto_unlock(demo::PASSWORD);
             }

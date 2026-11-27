@@ -631,6 +631,10 @@ fn write_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
 pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     let hints = app.settings.key_hints;
     let mut acts = Vec::new();
+    if let Some(id) = app.terminal_request.take() {
+        acts.push(Act::Select(id));
+        acts.push(Act::Terminal);
+    }
     let now = ui.time();
     {
         let Some(o) = app.open_mut() else { return };

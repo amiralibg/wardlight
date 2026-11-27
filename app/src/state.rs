@@ -477,6 +477,15 @@ pub struct App {
     /// Screenshot mode: open the "write config" preview on SSH Hosts.
     pub auto_write: bool,
     pub updater: crate::update::Updater,
+    pub generator: crate::ui::generator::Generator,
+    /// ⌘K: the query, the selected row, focus frames, and the last query
+    /// (selection resets when it changes).
+    pub palette_query: String,
+    pub palette_sel: usize,
+    pub palette_focus: u8,
+    pub palette_last: String,
+    /// Open this host in the terminal (⌘↵ in the palette).
+    pub terminal_request: Option<Uuid>,
 }
 
 impl App {
@@ -503,6 +512,12 @@ impl App {
             open_at: None,
             auto_write: false,
             updater: crate::update::Updater::new(),
+            generator: Default::default(),
+            palette_query: String::new(),
+            palette_sel: 0,
+            palette_focus: 2,
+            palette_last: String::new(),
+            terminal_request: None,
         }
     }
 
@@ -702,6 +717,7 @@ impl App {
         }
         self.clip.clear_if_ours();
         self.palette = false;
+        self.generator.open = false;
         self.pick = None;
         self.picked = None;
         self.phase = Phase::Locked(UnlockForm::default());

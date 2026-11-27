@@ -2,15 +2,16 @@
 
 pub mod kit;
 mod backups;
+pub mod generator;
 mod hosts;
 mod keys;
+mod palette;
 mod passwords;
 mod settings;
 mod shell;
 mod unlock;
 mod update;
 
-use lumen_gpui::lumen_core::widgets::Command;
 use lumen_gpui::lumen_core::{Accent, Color, Look, Mode, Token, Ui};
 
 use crate::config::{AccentPref, LookPref};
@@ -110,22 +111,6 @@ fn apply_theme(ui: &mut Ui, app: &mut App) {
     };
 }
 
-const COMMANDS: &[Command<'static>] = &[
-    Command::new("go-passwords", "Go to Passwords"),
-    Command::new("go-keys", "Go to SSH Keys"),
-    Command::new("go-hosts", "Go to SSH Hosts"),
-    Command::new("go-backups", "Go to Backups"),
-    Command::new("go-settings", "Go to Settings"),
-    Command::new("new-entry", "New password"),
-    Command::new("new-key", "Generate SSH key"),
-    Command::new("new-host", "New SSH host"),
-    Command::new("import-key", "Import SSH key"),
-    Command::new("export-backup", "Export a backup"),
-    Command::new("import-backup", "Import a backup or export"),
-    Command::new("check-updates", "Check for updates"),
-    Command::new("lock", "Lock vault"),
-];
-
 /// The whole lumen view.
 pub fn root(ui: &mut Ui, app: &mut App) {
     let probe = perf::start();
@@ -185,6 +170,9 @@ fn root_inner(ui: &mut Ui, app: &mut App) {
         Phase::Open(_) => main(ui, app, fit),
     }
     update::dialog(ui, app);
+    if app.is_open() {
+        generator::dialog(ui, app);
+    }
 }
 
 fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
@@ -203,12 +191,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
         });
         shell::status_bar(ui, app);
     });
-    let mut open = app.palette;
-    if let Some(cmd) = ui.command_palette("palette", &mut open, COMMANDS).placeholder("Go to anything, run any action").show() {
-        run_command(app, cmd, ui.time());
-        open = false;
-    }
-    app.palette = open;
+    palette::view(ui, app, run_command);
 }
 
 fn run_command(app: &mut App, cmd: &str, now: f64) {
@@ -230,9 +213,19 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
         "new-key" => keys::start_generate(app, now),
         "new-host" => hosts::new_host(app),
         "import-key" => keys::start_import(app),
+        "generate" => {
+            let in_editor = app.open().is_some_and(|o| o.section == Section::Passwords && o.pw.draft.is_some());
+            app.generator.show(in_editor);
+        }
         "export-backup" => backups::start_export(app),
         "import-backup" => backups::start_import(app),
         "check-updates" => app.updater.check_now(),
+        "write-config" => {
+            go(app, Section::SshHosts);
+            if let Some(o) = app.open_mut() {
+                o.hosts.auto_write = true;
+            }
+        }
         "lock" => app.lock(),
         _ => {}
     }
@@ -241,6 +234,9 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
 fn shortcuts(ui: &mut Ui, app: &mut App) {
     if ui.shortcut_pressed('k') {
         app.palette = !app.palette;
+    }
+    if ui.shortcut_pressed('g') {
+        run_command(app, "generate", ui.time());
     }
     if ui.shortcut_pressed('l') {
         app.lock();

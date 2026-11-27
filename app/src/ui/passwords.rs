@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use lumen_gpui::lumen_core::widgets::Toast;
 use lumen_gpui::lumen_core::{Align, Justify, Key, Sides, TextRole, Token, Ui};
 use uuid::Uuid;
-use wardlight_vault::generator::{self, Recipe};
 use wardlight_vault::search;
 use wardlight_vault::totp::Totp;
 use wardlight_vault::{Entry, Hidden};
@@ -390,7 +389,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                         ui.column().fill_width().show(|ui| {
                             ui.password_input(&mut d.password).label("Password").strength(true).fill_width().id("ed-pass");
                         });
-                        if kit::key_chip(ui, "", "generate", false) {
+                        if kit::key_chip(ui, &kit::cmd("G"), "generator", false) {
                             acts.push(Act::Generate);
                         }
                     });
@@ -597,11 +596,7 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             }
         }
         Act::New => new_entry(app),
-        Act::Generate => {
-            if let Some(d) = app.open_mut().and_then(|o| o.pw.draft.as_mut()) {
-                *d.password = generator::generate(&Recipe::default()).expose().to_owned();
-            }
-        }
+        Act::Generate => app.generator.show(true),
         Act::Cancel => {
             if let Some(o) = app.open_mut()
                 && o.pw.draft.take().is_some_and(|d| d.is_new)
