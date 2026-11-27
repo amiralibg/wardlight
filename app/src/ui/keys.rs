@@ -120,15 +120,19 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
         ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
             ui.search_field(&mut o.keys.query).placeholder(format!("filter {total} keys")).cmd_key('f').fill_width().id("keys-search");
         });
+        let now = ui.time();
+        if let Some(since) = o.lights.update(1, o.vault.ssh_keys.is_empty(), now) {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| {
+                kit::lighting(ui, since, kit::WardCore::Icon("key-round"), "Key added");
+            });
+            return;
+        }
         if idx.is_empty() {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
-                    ui.empty_state("key-round", "No SSH keys yet")
-                        .description("Generate an ed25519 key with ⌘N, or import one you already use with I.")
-                        .compact()
-                        .bordered(false).show();
+                    kit::empty(ui, 132.0, kit::WardCore::Icon("key-round"), "No SSH keys yet", "Generate an ed25519 key with ⌘N, or import one you already use with I.");
                 } else {
-                    ui.empty_state("search", "Nothing matches").description("Search looks at names, comments and fingerprints.").compact().bordered(false).show();
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Search looks at names, comments and fingerprints.");
                 }
             });
             return;
@@ -161,11 +165,9 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
         kit::panel(ui, |ui| {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if o.vault.ssh_keys.is_empty() {
-                    ui.empty_state("key-round", "Keys live in the vault")
-                        .description("Private keys stay encrypted here and are only written to disk when you export one.")
-                        .bordered(false).show();
+                    kit::empty(ui, 132.0, kit::WardCore::Icon("key-round"), "Keys live in the vault", "Private keys stay encrypted here and are only written to disk when you export one.");
                 } else {
-                    ui.empty_state("key-round", "Nothing selected").description("Pick a key from the list.").bordered(false).show();
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("key-round"), "Nothing selected", "Pick a key from the list.");
                 }
             });
         });

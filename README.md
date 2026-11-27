@@ -207,7 +207,7 @@ is in [`crates/vault`](crates/vault).
 - [x] Updates from GitHub releases (in place on macOS)
 - [x] Backups: scheduled backups, encrypted and plain exports, import with review (merge or replace)
 - [x] Settings: theme, look, accent, auto-lock, clipboard time, remember this device, change the master password, backup schedule
-- [ ] Password generator popover, a fuller `⌘K` palette
+- [x] Password generator (⌘G) and the `⌘K` palette across passwords, hosts, keys and actions
 - [ ] Loading vault keys into `ssh-agent` (today, export a key so ssh can use it)
 - [ ] Browser autofill, Touch ID unlock, sync through a folder you choose
 

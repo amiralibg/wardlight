@@ -120,18 +120,19 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
                 o.pw.sort = (o.pw.sort + 1) % 3;
             }
         });
+        let now = ui.time();
+        if let Some(since) = o.lights.update(0, o.vault.entries.is_empty(), now) {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| {
+                kit::lighting(ui, since, kit::WardCore::Keyhole, "Saved");
+            });
+            return;
+        }
         if idx.is_empty() {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
-                    ui.empty_state("key", "No passwords yet")
-                        .description("Add your first one with ⌘N, or import from Bitwarden or a CSV file in Backups.")
-                        .compact()
-                        .bordered(false).show();
+                    kit::empty(ui, 132.0, kit::WardCore::Keyhole, "No passwords yet", "Add your first one with ⌘N, or import from Bitwarden or a CSV file in Backups.");
                 } else {
-                    ui.empty_state("search", "Nothing matches")
-                        .description("Try fewer words, or clear the folder and tag filters.")
-                        .compact()
-                        .bordered(false).show();
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Try fewer words, or clear the folder and tag filters.");
                 }
             });
             return;
@@ -159,7 +160,7 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
     let Some(id) = o.pw.selected else {
         kit::panel(ui, |ui| {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
-                ui.empty_state("key", "Nothing selected").description("Pick an item from the list.").bordered(false).show();
+                kit::empty(ui, 92.0, kit::WardCore::Keyhole, "Nothing selected", "Pick an item from the list.");
             });
         });
         return;

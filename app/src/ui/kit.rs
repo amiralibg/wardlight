@@ -240,6 +240,12 @@ pub fn group_label(ui: &mut Ui, s: &str) {
 /// The Wardlight shield, drawn with the painter (flat: rim stroke + keyhole).
 /// `scale` is pixels per mark unit (the mark is designed on a 64 grid).
 pub fn paint_mark(p: &mut lumen_gpui::lumen_core::paint::Painter, center: Vec2, scale: f32, rim: Color, core: Color, alpha: f32) {
+    paint_shield(p, center, scale, rim.multiply_alpha(alpha));
+    paint_keyhole(p, center, scale, core.multiply_alpha(alpha));
+}
+
+/// Just the shield's rim.
+pub fn paint_shield(p: &mut lumen_gpui::lumen_core::paint::Painter, center: Vec2, scale: f32, rim: Color) {
     let at = |x: f32, y: f32| center + vec2((x - 32.0) * scale, (y - 32.0) * scale);
     let mut pts = Vec::with_capacity(80);
     let cubic = |pts: &mut Vec<Vec2>, p0: (f32, f32), c1: (f32, f32), c2: (f32, f32), p3: (f32, f32)| {
@@ -260,26 +266,101 @@ pub fn paint_mark(p: &mut lumen_gpui::lumen_core::paint::Painter, center: Vec2, 
     cubic(&mut pts, (11.0, 11.5), (18.0, 11.0), (25.0, 9.5), (32.0, 6.0));
     // Overlap the first segment so the stroke's closing joint has no notch.
     pts.push(at(33.05, 6.52));
-    p.polyline(&pts, 5.0 * scale, rim.multiply_alpha(alpha));
-    // Keyhole: a disc and a trapezoid stem.
-    let k = core.multiply_alpha(alpha);
+    p.polyline(&pts, 5.0 * scale, rim);
+}
+
+/// The keyhole: a disc and a trapezoid stem.
+pub fn paint_keyhole(p: &mut lumen_gpui::lumen_core::paint::Painter, center: Vec2, scale: f32, k: Color) {
+    let at = |x: f32, y: f32| center + vec2((x - 32.0) * scale, (y - 32.0) * scale);
     p.circle(at(32.0, 28.0), 7.0 * scale, k, 0.0, Color::TRANSPARENT);
     let quad = [at(28.4, 33.0), at(35.6, 33.0), at(37.8, 43.0), at(26.2, 43.0)];
     p.mesh(&quad.map(|v| (v, k)), &[0, 1, 2, 0, 2, 3]);
 }
 
-/// A leaf that draws the mark at `size` pixels.
-pub fn mark(ui: &mut Ui, size: f32, alpha: f32, shift: f32) {
-    let (r, c) = (rim(ui), core(ui));
-    ui.leaf(
-        Style::default(),
-        vec2(size, size),
+/// What sits inside a ward's shield.
+#[derive(Clone, Copy)]
+pub enum WardCore {
+    Keyhole,
+    Icon(&'static str),
+}
+
+/// The ward illustration (v2-illustrations): 30 ticks around the shield.
+/// `lit` ticks (fractional) take `lit_color`; `on` 0..1 blends the shield
+/// and core from unlit gray to the accent and amber.
+pub fn ward(ui: &mut Ui, size: f32, lit: f32, lit_color: Color, on: f32, core_kind: WardCore) {
+    let off = ui.color(Token::Border);
+    let rim_c = off.mix(rim(ui), on);
+    let core_c = off.mix(core(ui), on);
+    let icon_c = off.mix(ui.color(Token::Accent), on);
+    let heavy = size > 120.0;
+    ui.begin(
+        Style { width: Size::Fixed(size), height: Size::Fixed(size), align: Align::Center, justify: Justify::Center, ..Style::default() },
         None,
         Sense::NONE,
         CursorIcon::Default,
-        Some(Box::new(move |cx, rect| paint_mark(cx.painter, rect.center() + vec2(shift, 0.0), rect.width() / 64.0, r, c, alpha))),
+        false,
+        Some(Box::new(move |cx, r| {
+            let c = r.center();
+            let (r1, r2) = (size * 0.36, size * 0.47);
+            let w = if heavy { 2.5 } else { 2.0 };
+            for i in 0..30 {
+                let a = i as f32 / 30.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let d = vec2(a.cos(), a.sin());
+                let t = (lit - i as f32).clamp(0.0, 1.0);
+                cx.painter.polyline(&[c + d * r1, c + d * r2], w, off.mix(lit_color, t));
+            }
+            let scale = size * 0.56 / 64.0;
+            paint_shield(cx.painter, c, scale, rim_c);
+            if matches!(core_kind, WardCore::Keyhole) {
+                paint_keyhole(cx.painter, c, scale, core_c);
+            }
+        })),
     );
+    if let WardCore::Icon(name) = core_kind {
+        ui.icon_leaf(name, (size * 0.2).round(), icon_c);
+    }
+    ui.end();
 }
+
+/// Centered text that wraps (titles and descriptions under illustrations).
+pub fn centered(ui: &mut Ui, s: impl Into<String>, role: TextRole, color: Color, max_w: f32) {
+    let st = ui.text_style(role);
+    let n = ui.text_leaf(s, st, color, true, false, Style { width: Size::FILL, max: vec2(max_w, f32::INFINITY), ..Style::default() });
+    ui.set_text_align(n, lumen_text::TextAlign::Center);
+}
+
+/// An empty state: the unlit ward with a title and a line of help.
+pub fn empty(ui: &mut Ui, size: f32, core_kind: WardCore, title: &str, desc: &str) {
+    ui.column().fill_width().align(Align::Center).gap(8).pad(Sides::xy(16.0, 12.0)).show(|ui| {
+        ward(ui, size, 0.0, Color::TRANSPARENT, 0.0, core_kind);
+        let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
+        ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 }).show(|ui| {
+            centered(ui, title, TextRole::BodyStrong, fg, 320.0);
+            if !desc.is_empty() {
+                centered(ui, desc, TextRole::Body, sec, 320.0);
+            }
+        });
+    });
+}
+
+/// The first item in a section lights the ward: ticks one after another
+/// over 0.6 s, then the shield and keyhole. Returns false once it's done.
+pub fn lighting(ui: &mut Ui, since: f64, core_kind: WardCore, title: &str) -> bool {
+    let t = (ui.time() - since) as f32;
+    if t > 1.4 {
+        return false;
+    }
+    let p = if ui.reduced_motion() { 1.0 } else { (t / 0.6).min(1.0) };
+    ui.request_repaint_after(1.0 / 60.0);
+    let acc = ui.color(Token::Accent);
+    ui.column().fill_width().align(Align::Center).gap(8).pad(Sides::xy(16.0, 12.0)).show(|ui| {
+        ward(ui, 132.0, p * 30.0, acc, ((t - 0.45) / 0.25).clamp(0.0, 1.0), core_kind);
+        let fg = ui.color(Token::Foreground);
+        ui.row().pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 }).show(|ui| centered(ui, title, TextRole::BodyStrong, fg, 320.0));
+    });
+    true
+}
+
 
 /// `⌘X` on macOS, `Ctrl+X` elsewhere.
 pub fn cmd(key: &str) -> String {

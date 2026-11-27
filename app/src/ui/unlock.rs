@@ -178,18 +178,27 @@ pub fn create(ui: &mut Ui, app: &mut App) {
             ui.column().width(440.0).gap(16).show(|ui| {
                 let fg = ui.color(Token::Foreground);
                 let sub = ui.color(Token::TextSecondary);
-                ui.row().gap(14).align(Align::Center).show(|ui| {
-                    kit::mark(ui, 48.0, 1.0, 0.0);
-                    ui.column().gap(2).fill_width().show(|ui| {
-                        kit::text(ui, "Create your vault", TextRole::Heading2, None, fg);
-                        kit::para(
-                            ui,
-                            "One master password protects everything. Wardlight can't recover it, so pick one you'll remember.",
-                            sub,
-                        );
-                    });
-                });
                 let Phase::Onboarding(form) = &mut app.phase else { return };
+                // The ward lights in amber with the password's strength
+                // (full ring at ~128 bits), eased so it doesn't jump per key.
+                let bits = wardlight_vault::generator::estimate_bits(&form.password) as f32;
+                let id = ui.make_id("create-ward");
+                let lit = ui.spring(id, 0, (bits / 128.0 * 30.0).clamp(0.0, 30.0), ui.motion().snappy);
+                if (lit - (bits / 128.0 * 30.0).clamp(0.0, 30.0)).abs() > 0.05 {
+                    ui.request_repaint_after(1.0 / 60.0);
+                }
+                let core = kit::core(ui);
+                ui.column().fill_width().align(Align::Center).gap(6).show(|ui| {
+                    kit::ward(ui, 150.0, lit, core, 1.0, kit::WardCore::Keyhole);
+                    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 }).show(|ui| kit::text(ui, "Create your vault", TextRole::Heading2, None, fg));
+                    kit::centered(
+                        ui,
+                        "One master password protects everything. Wardlight can't recover it, so pick one you'll remember.",
+                        TextRole::Body,
+                        sub,
+                        400.0,
+                    );
+                });
                 let busy = form.job.is_some();
                 ui.password_input(&mut form.password).label("Master password").strength(true).disabled(busy).fill_width().id("new-master");
                 let matches = !form.confirm.is_empty() && *form.confirm == *form.password;

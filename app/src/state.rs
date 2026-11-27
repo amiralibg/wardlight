@@ -397,6 +397,9 @@ pub struct BackupsView {
     pub timeline_read_at: Option<f64>,
     /// The last scheduled backup failed with this.
     pub auto_error: Option<String>,
+    /// A backup was just written (export or schedule): play the moment.
+    pub written: bool,
+    pub written_at: Option<f64>,
 }
 
 type ChangeJob = mpsc::Receiver<Result<Session, Error>>;
@@ -416,6 +419,26 @@ pub struct SettingsView {
     pub change: Option<ChangeForm>,
 }
 
+/// First-item lighting (v2-illustrations), per list: was it empty last
+/// frame, and when did it get its first item.
+#[derive(Default)]
+pub struct Lights {
+    was_empty: [bool; 3],
+    at: [Option<f64>; 3],
+}
+
+impl Lights {
+    /// Call each frame with whether the list is empty. Returns when the
+    /// lighting started, while it should still show.
+    pub fn update(&mut self, i: usize, empty: bool, now: f64) -> Option<f64> {
+        if self.was_empty[i] && !empty {
+            self.at[i] = Some(now);
+        }
+        self.was_empty[i] = empty;
+        self.at[i].filter(|t| now - t < 1.4)
+    }
+}
+
 pub struct Open {
     pub vault: Vault,
     pub session: Session,
@@ -425,6 +448,7 @@ pub struct Open {
     pub hosts: HostsView,
     pub backups: BackupsView,
     pub prefs: SettingsView,
+    pub lights: Lights,
     /// `~/.ssh` (a scratch folder in `--demo`).
     pub ssh_dir: PathBuf,
     pub saved_at: i64,
@@ -695,6 +719,7 @@ impl App {
             hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), ..HostsView::default() },
             backups: BackupsView::default(),
             prefs: SettingsView::default(),
+            lights: Lights::default(),
             ssh_dir: self.paths.ssh.clone(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())
@@ -772,6 +797,7 @@ impl App {
         let res = wardlight_vault::backup::auto_backup(&dir, &o.vault, &o.session, env!("CARGO_PKG_VERSION"), keep);
         o.backups.timeline_read_at = None;
         o.backups.auto_error = res.as_ref().err().map(|e| e.to_string());
+        o.backups.written = res.is_ok() && o.section == Section::Backups;
         // Try again in an hour after a failure rather than every second.
         self.settings.backup.last = Some(if res.is_ok() { now_ms() } else { now_ms() - (self.settings.backup.every_hours.max(1) as i64 - 1) * 3_600_000 });
         self.save_settings();
@@ -843,5 +869,25 @@ mod tests {
         app.lock();
         assert!(app.next_backup_at().is_none());
         assert!(!app.auto_backup_if_due());
+    }
+}
+
+#[cfg(test)]
+mod lights_tests {
+    use super::Lights;
+
+    #[test]
+    fn lights_once_when_a_list_gets_its_first_item() {
+        let mut l = Lights::default();
+        // Not empty at unlock: never lights.
+        assert_eq!(l.update(0, false, 0.0), None);
+        // Empty, then the first item arrives at t=10.
+        assert_eq!(l.update(1, true, 1.0), None);
+        assert_eq!(l.update(1, false, 10.0), Some(10.0));
+        assert_eq!(l.update(1, false, 11.0), Some(10.0));
+        assert_eq!(l.update(1, false, 11.5), None, "done after 1.4 s");
+        // Deleting everything and adding again lights again.
+        assert_eq!(l.update(1, true, 20.0), None);
+        assert_eq!(l.update(1, false, 21.0), Some(21.0));
     }
 }

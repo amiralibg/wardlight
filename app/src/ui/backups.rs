@@ -285,14 +285,25 @@ fn timeline_row(ui: &mut Ui, label: &str, right: &str, on: bool) -> bool {
 
 /// The right panel when nothing is being imported.
 fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Vec<Act>, hints: bool) {
+    let written_at = o.backups.written_at;
     let kh = |s: &'static str| if hints { s } else { "" };
     kit::panel(ui, |ui| {
         ui.scroll("backup-overview").show(|ui| {
             ui.column().fill_width().pad(Sides { left: 40.0, right: 40.0, top: 28.0, bottom: 28.0 }).show(|ui| {
                 ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 20.0 }).show(|ui| {
-                    kit::ring_glyph(ui, "", Some("archive"), 62.0, 1.0);
+                    // "Backup written": the ring fills green once, then settles.
+                    let t = written_at.map(|w| (ui.time() - w) as f32).filter(|t| *t < 1.8);
                     let fg = ui.color(Token::Foreground);
-                    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, "Your vault", TextRole::Heading1, None, fg));
+                    if let Some(t) = t {
+                        let p = if ui.reduced_motion() { 1.0 } else { (t / 0.6).min(1.0) };
+                        let ok = ui.color(Token::Success);
+                        kit::ward(ui, 132.0, p * 30.0, ok, 1.0, kit::WardCore::Keyhole);
+                        ui.request_repaint_after(1.0 / 60.0);
+                        ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, "Backup written", TextRole::Heading1, None, fg));
+                    } else {
+                        kit::ring_glyph(ui, "", Some("archive"), 62.0, 1.0);
+                        ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, "Your vault", TextRole::Heading1, None, fg));
+                    }
                     let muted = ui.color(Token::TextMuted);
                     kit::mono(ui, format!("{} · {}", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), plural(items(&o.vault), "item")), 12.0, muted);
                 });
@@ -674,6 +685,9 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     {
         let Some(o) = app.open_mut() else { return };
         refresh_timeline(o, &dir, now);
+        if std::mem::take(&mut o.backups.written) {
+            o.backups.written_at = Some(now);
+        }
         if o.backups.timeline_read_at.is_some() {
             ui.request_repaint_after(10.0);
         }
@@ -795,6 +809,7 @@ fn finish_export(ui: &mut Ui, app: &mut App, answer: Option<PathBuf>) {
         Ok(()) => {
             let plain = f.kind >= 2;
             o.backups.export = None;
+            o.backups.written = !plain;
             let mut t = Toast::new("Exported").description(tilde(&path));
             t = if plain { t.description(format!("{} · not encrypted: delete it once you've imported it elsewhere", tilde(&path))) } else { t.success() };
             ui.toast(t);

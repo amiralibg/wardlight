@@ -326,7 +326,8 @@ fn main() {
         if !file.exists() {
             // Cheaper KDF settings: this vault holds nothing real.
             let kdf = wardlight_vault::KdfParams { m_cost_kib: 16 * 1024, t_cost: 2, p_cost: 1 };
-            if let Err(e) = file.create(demo::PASSWORD, kdf, &demo::vault()) {
+            let v = if args.iter().any(|a| a == "--empty") { wardlight_vault::Vault::default() } else { demo::vault() };
+            if let Err(e) = file.create(demo::PASSWORD, kdf, &v) {
                 eprintln!("wardlight: couldn't create the demo vault: {e}");
             }
         }

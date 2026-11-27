@@ -189,15 +189,19 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
         ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
             ui.search_field(&mut o.hosts.query).placeholder(format!("filter {total} hosts")).cmd_key('f').fill_width().id("hosts-search");
         });
+        let now = ui.time();
+        if let Some(since) = o.lights.update(2, o.vault.ssh_hosts.is_empty(), now) {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| {
+                kit::lighting(ui, since, kit::WardCore::Icon("server"), "Host added");
+            });
+            return;
+        }
         if idx.is_empty() {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
-                    ui.empty_state("server", "No SSH hosts yet")
-                        .description("Add one with ⌘N, or press I to import the hosts already in ~/.ssh/config.")
-                        .compact()
-                        .bordered(false).show();
+                    kit::empty(ui, 132.0, kit::WardCore::Icon("server"), "No SSH hosts yet", "Add one with ⌘N, or press I to import the hosts already in ~/.ssh/config.");
                 } else {
-                    ui.empty_state("search", "Nothing matches").description("Search looks at aliases, hostnames, users and tags.").compact().bordered(false).show();
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Search looks at aliases, hostnames, users and tags.");
                 }
             });
             return;
@@ -243,7 +247,7 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(h) = o.hosts.selected.and_then(|id| o.vault.ssh_host(id)) else {
         kit::panel(ui, |ui| {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
-                ui.empty_state("server", "Nothing selected").description("Pick a host from the list.").bordered(false).show();
+                kit::empty(ui, 92.0, kit::WardCore::Icon("server"), "Nothing selected", "Pick a host from the list.");
             });
         });
         return;
