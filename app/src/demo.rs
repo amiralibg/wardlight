@@ -98,3 +98,43 @@ pub fn vault() -> Vault {
     ssh_hosts[2].options = vec![("LocalForward".into(), "5432 localhost:5432".into())];
     Vault { entries, ssh_keys, ssh_hosts, folders: vec!["work".into(), "personal".into(), "finance".into(), "infra".into()], ..Vault::default() }
 }
+
+/// A scratch `~/.ssh` for the demo: a config with some lines of your own and
+/// an older Wardlight block, so import and "write config" have something to
+/// show. Nothing here touches the real `~/.ssh`.
+pub fn seed_ssh_dir(dir: &std::path::Path) {
+    let config = dir.join("config");
+    if config.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let text = "\
+# Personal defaults
+Host *
+    ServerAliveInterval 60
+    AddKeysToAgent yes
+
+Host github.com
+    User git
+    IdentityFile ~/.ssh/id_ed25519
+
+Host pi
+    HostName 192.168.1.40
+    User pi
+
+# BEGIN wardlight (managed by Wardlight; edits inside are replaced)
+Host bastion
+    HostName bastion.northwind.dev
+    User sam
+    Port 2222
+Host prod-api
+    HostName 10.20.0.14
+    User root
+    ProxyJump bastion
+Host pi-hole
+    HostName 192.168.1.53
+    User admin
+# END wardlight
+";
+    let _ = std::fs::write(config, text);
+}

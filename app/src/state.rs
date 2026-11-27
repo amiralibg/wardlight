@@ -273,12 +273,60 @@ pub struct KeysView {
     pub rename: Option<RenameForm>,
 }
 
+/// A host being edited (or created).
+pub struct HostDraft {
+    pub host: wardlight_vault::SshHost,
+    pub is_new: bool,
+    pub port: String,
+    pub identity: String,
+    /// Extra options, one `Key value` per line.
+    pub options: String,
+    pub error: Option<String>,
+    pub focus: u8,
+}
+
+/// Hosts found in ~/.ssh/config, waiting for the user to pick.
+pub struct HostImport {
+    /// (host, selected, an alias like it is already in the vault)
+    pub found: Vec<(wardlight_vault::SshHost, bool, bool)>,
+    pub path: PathBuf,
+}
+
+/// The "write to ~/.ssh/config" preview.
+pub struct WriteForm {
+    pub path: PathBuf,
+    pub new_text: String,
+    pub lines: Vec<wardlight_ssh::diff::Line>,
+    pub pending: wardlight_ssh::config::Pending,
+    /// Lines of the file outside the managed block.
+    pub other_lines: usize,
+    /// Linked vault keys with no key file on disk (left out of the block).
+    pub missing_keys: Vec<String>,
+    pub backup: bool,
+    pub error: Option<String>,
+}
+
+/// `~/.ssh/config` as last read, for the pending-changes markers.
+pub struct ConfigCache {
+    pub path: PathBuf,
+    pub text: Result<String, String>,
+    pub read_at: f64,
+}
+
 #[derive(Default)]
 pub struct HostsView {
     pub query: String,
+    pub tag: Option<String>,
     pub selected: Option<Uuid>,
     pub detail: bool,
     pub shown_at: f64,
+    pub draft: Option<HostDraft>,
+    pub confirm_delete: bool,
+    pub import: Option<HostImport>,
+    pub write: Option<WriteForm>,
+    pub config: Option<ConfigCache>,
+    /// Pending config changes, by alias (from the cache).
+    pub pending: wardlight_ssh::config::Pending,
 }
 
 pub struct Open {
@@ -288,6 +336,8 @@ pub struct Open {
     pub pw: PasswordsView,
     pub keys: KeysView,
     pub hosts: HostsView,
+    /// `~/.ssh` (a scratch folder in `--demo`).
+    pub ssh_dir: PathBuf,
     pub saved_at: i64,
     pub save_error: Option<String>,
 }
@@ -523,6 +573,7 @@ impl App {
             pw: PasswordsView { selected, ..PasswordsView::default() },
             keys: KeysView::default(),
             hosts: HostsView::default(),
+            ssh_dir: self.paths.ssh.clone(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())
                 .and_then(|m| m.modified())

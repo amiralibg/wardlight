@@ -229,10 +229,11 @@ fn main() {
                 eprintln!("wardlight: couldn't create the demo vault: {e}");
             }
         }
+        demo::seed_ssh_dir(&paths.ssh);
         paths
     } else if let Some(v) = vault_arg {
         let dir = v.parent().map(PathBuf::from).unwrap_or_default();
-        Paths { vault: v, ..Paths::in_dir(&dir) }
+        Paths { vault: v, ssh: Paths::platform().ssh, ..Paths::in_dir(&dir) }
     } else {
         Paths::platform()
     };

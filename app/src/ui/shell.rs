@@ -111,6 +111,16 @@ pub fn sidebar(ui: &mut Ui, app: &mut App, fit: Fit) {
     tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     tags.truncate(6);
     let (sel_folder, sel_tag) = (o.pw.folder.clone(), o.pw.tag.clone());
+    let mut host_tags: Vec<(String, usize)> = Vec::new();
+    for t in o.vault.ssh_hosts.iter().flat_map(|h| h.tags.iter()) {
+        match host_tags.iter_mut().find(|(n, _)| n == t) {
+            Some(x) => x.1 += 1,
+            None => host_tags.push((t.clone(), 1)),
+        }
+    }
+    host_tags.sort_by(|a, b| a.0.cmp(&b.0));
+    let sel_host_tag = o.hosts.tag.clone();
+    let mut pick_host_tag: Option<Option<String>> = None;
 
     let width = if rail { 60.0 } else { 212.0 };
     let mut go: Option<Section> = None;
@@ -121,6 +131,15 @@ pub fn sidebar(ui: &mut Ui, app: &mut App, fit: Fit) {
             let hint = format!("{}{}", cmd(), s.shortcut());
             if nav_row(ui, s.slug(), s.icon(), s.name(), &hint, s == section, rail, false) {
                 go = Some(s);
+            }
+        }
+        if !rail && section == Section::SshHosts && !host_tags.is_empty() {
+            kit::group_label(ui, "Tags");
+            for (t, n) in &host_tags {
+                let on = sel_host_tag.as_deref() == Some(t.as_str());
+                if nav_row(ui, &format!("host-tag/{t}"), "", &format!("#{t}"), &n.to_string(), on, false, true) {
+                    pick_host_tag = Some(if on { None } else { Some(t.clone()) });
+                }
             }
         }
         if rail || section != Section::Passwords {
@@ -157,6 +176,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut App, fit: Fit) {
             o.pw.tag = t;
             o.pw.folder = None;
         }
+        if let Some(t) = pick_host_tag {
+            o.hosts.tag = t;
+            o.hosts.shown_at = 0.0;
+        }
     }
 }
 
@@ -188,6 +211,7 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
         }
     );
     let save_failed = o.save_error.is_some();
+    let ssh_pending = o.hosts.pending.total();
     let clip = app.clip.status();
     let lock_in = app.lock_in();
     ui.begin(
@@ -212,6 +236,9 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
         kit::mono(ui, "demo vault", 11.0, core);
     }
     ui.spacer();
+    if ssh_pending > 0 {
+        kit::mono(ui, format!("~/.ssh/config: {ssh_pending} pending"), 11.0, core);
+    }
     if let Some(c) = clip {
         let fg = ui.color(Token::TextSecondary);
         kit::mono(ui, format!("{} on clipboard", c.what), 11.0, fg);

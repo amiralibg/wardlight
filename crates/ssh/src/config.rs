@@ -240,6 +240,48 @@ fn existing_mode(path: &Path) -> Option<u32> {
     }
 }
 
+/// What writing `block` would change in `existing`'s managed block, by alias.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pending {
+    pub added: Vec<String>,
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl Pending {
+    pub fn total(&self) -> usize {
+        self.added.len() + self.changed.len() + self.removed.len()
+    }
+}
+
+/// Compares the hosts in `existing`'s managed block with those in `block`.
+pub fn pending(existing: &str, block: &str) -> Pending {
+    let old: Vec<HostSection> = parse(existing).into_iter().filter(|s| s.managed).collect();
+    let new: Vec<HostSection> = parse(block).into_iter().map(|mut s| {
+        s.managed = true;
+        s
+    }).collect();
+    let find = |v: &[HostSection], alias: &str| v.iter().find(|s| s.patterns.iter().any(|p| p == alias)).cloned();
+    let mut p = Pending::default();
+    for s in &new {
+        for alias in &s.patterns {
+            match find(&old, alias) {
+                None => p.added.push(alias.clone()),
+                Some(o) if o.options != s.options => p.changed.push(alias.clone()),
+                Some(_) => {}
+            }
+        }
+    }
+    for s in &old {
+        for alias in &s.patterns {
+            if find(&new, alias).is_none() {
+                p.removed.push(alias.clone());
+            }
+        }
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +398,22 @@ Host *
             assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o644);
         }
         assert_eq!(read(&dir.path().join("missing")).unwrap(), "");
+    }
+
+    #[test]
+    fn pending_changes_by_alias() {
+        let host = |alias: &str, user: &str| SshHost { alias: alias.into(), hostname: format!("{alias}.example"), user: user.into(), ..SshHost::default() };
+        let before = render_block(&[host("a", "root"), host("b", "sam"), host("gone", "x")], |_| None);
+        let existing = apply_block("Host *\n    ServerAliveInterval 30\n", &before).unwrap();
+        let after = render_block(&[host("a", "deploy"), host("b", "sam"), host("new", "y")], |_| None);
+        let p = pending(&existing, &after);
+        assert_eq!(p.added, ["new"]);
+        assert_eq!(p.changed, ["a"]);
+        assert_eq!(p.removed, ["gone"]);
+        assert_eq!(p.total(), 3);
+        // Wildcard sections outside the block never count.
+        assert_eq!(pending(&existing, &before).total(), 0);
+        // No block yet: everything is new.
+        assert_eq!(pending("Host x\n  User y\n", &after).added, ["a", "b", "new"]);
     }
 }

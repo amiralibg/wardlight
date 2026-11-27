@@ -66,6 +66,12 @@ pub fn expand_home(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// Where Wardlight exports a vault key by default (and where the hosts
+/// screen looks for it): `~/.ssh/wardlight/<slug>`.
+pub fn key_file(ssh_dir: &Path, name: &str) -> String {
+    tilde(&ssh_dir.join("wardlight").join(sshkeys::slug(name)))
+}
+
 /// `$HOME/x` → `~/x` for display.
 pub fn tilde(p: &Path) -> String {
     if let Some(home) = wardlight_ssh::config::home()
@@ -84,7 +90,7 @@ pub fn start_generate(app: &mut App, now: f64) {
 }
 
 pub fn start_import(app: &mut App) {
-    let dir = wardlight_ssh::config::home().map(|h| h.join(".ssh"));
+    let dir = app.open().map(|o| o.ssh_dir.clone());
     app.pick = Some(PickRequest::new(PickFor::ImportKey, PickKind::Open, "Import an OpenSSH private key").dir(dir));
     if let Some(o) = app.open_mut() {
         o.section = Section::SshKeys;
@@ -583,7 +589,7 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
                 o.keys.export = Some(ExportForm {
                     focus: 2,
                     key: k.id,
-                    path: format!("~/.ssh/wardlight/{}", sshkeys::slug(&k.name)),
+                    path: key_file(&o.ssh_dir, &k.name),
                     passphrase: Zeroizing::default(),
                     overwrite: false,
                     error: None,
@@ -600,6 +606,7 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             if let Some(o) = app.open_mut() {
                 o.section = Section::SshHosts;
                 o.hosts.selected = Some(id);
+                o.hosts.detail = true;
             }
         }
         Act::SubmitGenerate => {
@@ -663,7 +670,7 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             let Some(f) = app.open().and_then(|o| o.keys.export.as_ref()) else { return };
             let p = expand_home(&f.path);
             let req = PickRequest::new(PickFor::ExportKey, PickKind::Save, "Export private key")
-                .dir(p.parent().filter(|d| d.exists()).map(Path::to_path_buf).or_else(|| wardlight_ssh::config::home().map(|h| h.join(".ssh"))))
+                .dir(p.parent().filter(|d| d.exists()).map(Path::to_path_buf).or_else(|| app.open().map(|o| o.ssh_dir.clone())))
                 .name(p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             app.pick = Some(req);
         }

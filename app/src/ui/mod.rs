@@ -1,6 +1,7 @@
 //! The lumen side of Wardlight: everything under the title bar.
 
 pub mod kit;
+mod hosts;
 mod keys;
 mod passwords;
 mod placeholder;
@@ -115,6 +116,7 @@ const COMMANDS: &[Command<'static>] = &[
     Command::new("go-settings", "Go to Settings"),
     Command::new("new-entry", "New password"),
     Command::new("new-key", "Generate SSH key"),
+    Command::new("new-host", "New SSH host"),
     Command::new("import-key", "Import SSH key"),
     Command::new("lock", "Lock vault"),
 ];
@@ -144,6 +146,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
             match section {
                 Section::Passwords => passwords::view(ui, app, fit),
                 Section::SshKeys => keys::view(ui, app, fit),
+                Section::SshHosts => hosts::view(ui, app, fit),
                 other => placeholder::view(ui, other),
             }
         });
@@ -174,6 +177,7 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
             passwords::new_entry(app);
         }
         "new-key" => keys::start_generate(app, now),
+        "new-host" => hosts::new_host(app),
         "import-key" => keys::start_import(app),
         "lock" => app.lock(),
         _ => {}
@@ -192,6 +196,7 @@ fn shortcuts(ui: &mut Ui, app: &mut App) {
         let now = ui.time();
         match app.open().map(|o| o.section) {
             Some(Section::SshKeys) => run_command(app, "new-key", now),
+            Some(Section::SshHosts) => run_command(app, "new-host", now),
             _ => run_command(app, "new-entry", now),
         }
     }
