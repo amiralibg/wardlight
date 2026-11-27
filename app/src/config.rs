@@ -96,6 +96,8 @@ pub struct Settings {
     /// The vault key is kept in the OS keychain.
     pub remember_device: bool,
     pub backup: BackupSchedule,
+    /// Ask GitHub for new releases (shortly after launch, then every 6 h).
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -110,6 +112,7 @@ impl Default for Settings {
             key_hints: true,
             remember_device: false,
             backup: BackupSchedule::default(),
+            check_updates: true,
         }
     }
 }

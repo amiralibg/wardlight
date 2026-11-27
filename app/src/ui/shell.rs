@@ -212,6 +212,10 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
     );
     let save_failed = o.save_error.is_some();
     let ssh_pending = o.hosts.pending.total();
+    let update_ver = match &app.updater.status {
+        crate::update::Status::Available(r) if !app.updater.dialog => Some(r.version.clone()),
+        _ => None,
+    };
     let clip = app.clip.status();
     let lock_in = app.lock_in();
     ui.begin(
@@ -236,6 +240,11 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
         kit::mono(ui, "demo vault", 11.0, core);
     }
     ui.spacer();
+    if let Some(v) = update_ver
+        && kit::key_chip(ui, "", &format!("Wardlight {v} available · update"), true)
+    {
+        app.updater.dialog = true;
+    }
     if ssh_pending > 0 {
         kit::mono(ui, format!("~/.ssh/config: {ssh_pending} pending"), 11.0, core);
     }

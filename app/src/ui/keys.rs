@@ -121,14 +121,14 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
             ui.search_field(&mut o.keys.query).placeholder(format!("filter {total} keys")).cmd_key('f').fill_width().id("keys-search");
         });
         if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
                     ui.empty_state("key-round", "No SSH keys yet")
                         .description("Generate an ed25519 key with ⌘N, or import one you already use with I.")
                         .compact()
-                        .show();
+                        .bordered(false).show();
                 } else {
-                    ui.empty_state("search", "Nothing matches").description("Search looks at names, comments and fingerprints.").compact().show();
+                    ui.empty_state("search", "Nothing matches").description("Search looks at names, comments and fingerprints.").compact().bordered(false).show();
                 }
             });
             return;
@@ -159,13 +159,13 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
 fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(k) = o.keys.selected.and_then(|id| o.vault.ssh_key(id)) else {
         kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if o.vault.ssh_keys.is_empty() {
                     ui.empty_state("key-round", "Keys live in the vault")
                         .description("Private keys stay encrypted here and are only written to disk when you export one.")
-                        .show();
+                        .bordered(false).show();
                 } else {
-                    ui.empty_state("key-round", "Nothing selected").description("Pick a key from the list.").show();
+                    ui.empty_state("key-round", "Nothing selected").description("Pick a key from the list.").bordered(false).show();
                 }
             });
         });

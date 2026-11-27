@@ -15,6 +15,7 @@ mod keychain;
 mod pick;
 mod state;
 mod titlebar;
+mod update;
 mod ui;
 mod util;
 
@@ -24,7 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
-    App as GpuiApp, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    App as GpuiApp, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
     ParentElement, Render, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, size,
 };
@@ -43,6 +44,41 @@ struct Shell {
     clocks: (Instant, SystemTime),
     _watch: Subscription,
     _timer: Task<()>,
+    _quit: Subscription,
+}
+
+gpui::actions!(wardlight, [Quit, Hide, HideOthers, ShowAll, Minimize, CloseWindow, CheckForUpdates]);
+
+/// The macOS menu bar (and the shortcuts every Mac app has).
+fn menus(cx: &mut GpuiApp) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+    ]);
+    // No Edit menu: its ⌘C/⌘V key equivalents would take those keys before
+    // lumen's text fields see them.
+    cx.set_menus(vec![
+        Menu {
+            name: "Wardlight".into(),
+            items: vec![
+                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::separator(),
+                MenuItem::action("Hide Wardlight", Hide),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::action("Show All", ShowAll),
+                MenuItem::separator(),
+                MenuItem::action("Quit Wardlight", Quit),
+            ],
+        },
+        Menu { name: "Window".into(), items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Close", CloseWindow)] },
+    ]);
 }
 
 fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenView<App>> {
@@ -74,7 +110,21 @@ impl Shell {
             }
         });
         panel.read(cx).focus_handle().focus(window);
-        Self { panel, variant: Variant::detect(), activity, clocks: (Instant::now(), SystemTime::now()), _watch: watch, _timer: timer }
+        // Quitting (⌘Q, the menu, the last window closing) locks first: the
+        // vault and key are dropped and our clipboard copy is cleared.
+        let quit = cx.on_app_quit(|shell, cx| {
+            shell.panel.update(cx, |p, cx| p.update(cx, |app| app.lock()));
+            async {}
+        });
+        Self {
+            panel,
+            variant: Variant::detect(),
+            activity,
+            clocks: (Instant::now(), SystemTime::now()),
+            _watch: watch,
+            _timer: timer,
+            _quit: quit,
+        }
     }
 
     fn watch(panel: &Entity<LumenView<App>>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
@@ -125,8 +175,20 @@ impl Shell {
         }
     }
 
-    /// Once a second: auto-lock, lock on sleep, clipboard clearing.
+    /// Once a second: auto-lock, lock on sleep, clipboard clearing, updates.
     fn tick(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.panel.read(cx).state();
+        let auto = s.settings.check_updates && !s.demo;
+        if s.updater.wants_tick(auto) {
+            self.panel.update(cx, |p, cx| p.update(cx, |app| {
+                app.updater.tick(auto);
+            }));
+        }
+        if let update::Status::Ready(path) = &self.panel.read(cx).state().updater.status {
+            update::relaunch(path);
+            cx.quit();
+            return;
+        }
         let (i0, w0) = self.clocks;
         let mono = i0.elapsed();
         let wall = SystemTime::now().duration_since(w0).unwrap_or_default();
@@ -201,6 +263,11 @@ impl Render for Shell {
                 .size_0(),
             )
             .capture_key_down(move |_: &KeyDownEvent, _, _| act_keys.set(Instant::now()))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|shell, _: &CheckForUpdates, _, cx| {
+                shell.panel.update(cx, |p, cx| p.update(cx, |app| app.updater.check_now()));
+            }))
             .child(bar)
             .child(div().flex_1().min_h_0().child(self.panel.clone()))
             .when_some(titlebar::resize_edges(window), |d, edges| d.child(edges))
@@ -258,6 +325,14 @@ fn main() {
 
     let variant = Variant::detect();
     lumen_gpui::application().run(move |cx: &mut GpuiApp| {
+        menus(cx);
+        // One window: closing it quits (and locks).
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -122,17 +122,17 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
             }
         });
         if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
                     ui.empty_state("key", "No passwords yet")
                         .description("Add your first one with ⌘N, or import from Bitwarden or a CSV file in Backups.")
                         .compact()
-                        .show();
+                        .bordered(false).show();
                 } else {
                     ui.empty_state("search", "Nothing matches")
                         .description("Try fewer words, or clear the folder and tag filters.")
                         .compact()
-                        .show();
+                        .bordered(false).show();
                 }
             });
             return;
@@ -159,8 +159,8 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
 fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(id) = o.pw.selected else {
         kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
-                ui.empty_state("key", "Nothing selected").description("Pick an item from the list.").show();
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
+                ui.empty_state("key", "Nothing selected").description("Pick an item from the list.").bordered(false).show();
             });
         });
         return;

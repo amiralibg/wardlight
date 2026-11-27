@@ -190,14 +190,14 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
             ui.search_field(&mut o.hosts.query).placeholder(format!("filter {total} hosts")).cmd_key('f').fill_width().id("hosts-search");
         });
         if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
                 if total == 0 {
                     ui.empty_state("server", "No SSH hosts yet")
                         .description("Add one with ⌘N, or press I to import the hosts already in ~/.ssh/config.")
                         .compact()
-                        .show();
+                        .bordered(false).show();
                 } else {
-                    ui.empty_state("search", "Nothing matches").description("Search looks at aliases, hostnames, users and tags.").compact().show();
+                    ui.empty_state("search", "Nothing matches").description("Search looks at aliases, hostnames, users and tags.").compact().bordered(false).show();
                 }
             });
             return;
@@ -242,8 +242,8 @@ fn plural(n: usize, one: &str) -> String {
 fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(h) = o.hosts.selected.and_then(|id| o.vault.ssh_host(id)) else {
         kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).show(|ui| {
-                ui.empty_state("server", "Nothing selected").description("Pick a host from the list.").show();
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
+                ui.empty_state("server", "Nothing selected").description("Pick a host from the list.").bordered(false).show();
             });
         });
         return;

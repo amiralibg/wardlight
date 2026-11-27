@@ -7,6 +7,7 @@ mod passwords;
 mod placeholder;
 mod shell;
 mod unlock;
+mod update;
 
 use lumen_gpui::lumen_core::widgets::Command;
 use lumen_gpui::lumen_core::{Accent, Color, Look, Mode, Token, Ui};
@@ -118,6 +119,7 @@ const COMMANDS: &[Command<'static>] = &[
     Command::new("new-key", "Generate SSH key"),
     Command::new("new-host", "New SSH host"),
     Command::new("import-key", "Import SSH key"),
+    Command::new("check-updates", "Check for updates"),
     Command::new("lock", "Lock vault"),
 ];
 
@@ -179,6 +181,7 @@ fn root_inner(ui: &mut Ui, app: &mut App) {
         Phase::Locked(_) => unlock::unlock(ui, app),
         Phase::Open(_) => main(ui, app, fit),
     }
+    update::dialog(ui, app);
 }
 
 fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
@@ -223,6 +226,7 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
         "new-key" => keys::start_generate(app, now),
         "new-host" => hosts::new_host(app),
         "import-key" => keys::start_import(app),
+        "check-updates" => app.updater.check_now(),
         "lock" => app.lock(),
         _ => {}
     }

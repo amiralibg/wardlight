@@ -389,6 +389,7 @@ pub struct App {
     pub open_at: Option<Section>,
     /// Screenshot mode: open the "write config" preview on SSH Hosts.
     pub auto_write: bool,
+    pub updater: crate::update::Updater,
 }
 
 impl App {
@@ -414,6 +415,7 @@ impl App {
             picked: None,
             open_at: None,
             auto_write: false,
+            updater: crate::update::Updater::new(),
         }
     }
 

@@ -90,6 +90,18 @@ tar xzf wardlight-<version>-linux-x86_64.tar.gz
 ./wardlight-<version>/install.sh
 ```
 
+### Updates
+
+Wardlight checks GitHub for a new release shortly after it starts and every
+six hours after that. When one is out, the status bar says so. On macOS,
+**Install and restart** downloads the new `.dmg`, checks it against the
+release's `SHA256SUMS.txt`, verifies the app's signature and version, swaps
+it in place and reopens Wardlight. On Windows and Linux it opens the release
+page. You can also check from **Wardlight → Check for Updates…** or `⌘K`.
+The check only asks `api.github.com` for the latest release; to turn it off,
+set `"check_updates": false` in Wardlight's `settings.json` (next to the
+vault on macOS, in `~/.config/wardlight` on Linux, `%APPDATA%\wardlight\Wardlight\config` on Windows).
+
 Try it without your own data first: `wardlight --demo` opens a throwaway
 vault full of made-up logins, keys and hosts (the password is
 `wardlight-demo`).
@@ -179,6 +191,7 @@ is in [`crates/vault`](crates/vault).
 - [x] Passwords and one-time codes
 - [x] SSH keys and SSH hosts, `~/.ssh/config` import and write
 - [x] `wardlight import` for browser and password-manager exports
+- [x] Updates from GitHub releases (in place on macOS)
 - [ ] Backups screen: encrypted export and restore, scheduled backups (the code exists in `crates/vault`; no screen yet)
 - [ ] Settings screen: change the master password, theme, auto-lock and clipboard times
 - [ ] Password generator popover, a fuller `⌘K` palette
