@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
-    App as GpuiApp, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    App as GpuiApp, ExternalPaths, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
     ParentElement, Render, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, size,
 };
@@ -184,6 +184,11 @@ impl Shell {
                 app.updater.tick(auto);
             }));
         }
+        if self.panel.read(cx).state().next_backup_at().is_some_and(|t| t <= wardlight_vault::time::now_ms()) {
+            self.panel.update(cx, |p, cx| p.update(cx, |app| {
+                app.auto_backup_if_due();
+            }));
+        }
         if let update::Status::Ready(path) = &self.panel.read(cx).state().updater.status {
             update::relaunch(path);
             cx.quit();
@@ -263,6 +268,21 @@ impl Render for Shell {
                 .size_0(),
             )
             .capture_key_down(move |_: &KeyDownEvent, _, _| act_keys.set(Instant::now()))
+            // A file dropped on the window goes to Backups → import.
+            .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
+                let Some(path) = paths.paths().first().cloned() else { return };
+                shell.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        if app.is_open() {
+                            app.picked = Some((state::PickFor::BackupImport, Some(path)));
+                            if let Some(o) = app.open_mut() {
+                                o.section = state::Section::Backups;
+                            }
+                        }
+                    })
+                });
+                shell.panel.read(cx).focus_handle().focus(window);
+            }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|shell, _: &CheckForUpdates, _, cx| {
@@ -292,6 +312,7 @@ fn main() {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let open_at = flag("--open").filter(|_| demo);
     let theme_arg = flag("--theme").filter(|_| demo);
+    let import_arg = flag("--import").filter(|_| demo).map(PathBuf::from);
     let window_arg = flag("--window").filter(|_| demo).and_then(|s| {
         let (w, h) = s.split_once('x')?;
         Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))
@@ -354,6 +375,7 @@ fn main() {
                 let (section, extra) = o.split_once(':').unwrap_or((o.as_str(), ""));
                 app.open_at = state::Section::ALL.into_iter().find(|s| s.slug().replace(' ', "-") == section || s.name().eq_ignore_ascii_case(section));
                 app.auto_write = extra == "write";
+                app.picked = import_arg.clone().map(|p| (state::PickFor::BackupImport, Some(p)));
                 app.auto_unlock(demo::PASSWORD);
             }
             cx.new(|cx| Shell::new(app, window, cx))

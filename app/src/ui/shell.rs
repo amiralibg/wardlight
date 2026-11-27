@@ -212,6 +212,7 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
     );
     let save_failed = o.save_error.is_some();
     let ssh_pending = o.hosts.pending.total();
+    let next_backup = app.next_backup_at();
     let update_ver = match &app.updater.status {
         crate::update::Status::Available(r) if !app.updater.dialog => Some(r.version.clone()),
         _ => None,
@@ -247,6 +248,10 @@ pub fn status_bar(ui: &mut Ui, app: &mut App) {
     }
     if ssh_pending > 0 {
         kit::mono(ui, format!("~/.ssh/config: {ssh_pending} pending"), 11.0, core);
+    }
+    if let Some(t) = next_backup {
+        let label = if t <= wardlight_vault::time::now_ms() { "backing up".to_owned() } else { format!("next backup {}", super::backups::when(t)) };
+        kit::mono(ui, label, 11.0, muted);
     }
     if let Some(c) = clip {
         let fg = ui.color(Token::TextSecondary);

@@ -159,3 +159,18 @@ fn auto_backups_rotate_and_open_with_master_password() {
     assert_eq!(bytes[6], Kind::Backup as u8);
     assert_eq!(backup::open(&bytes, "master").unwrap().vault, v);
 }
+
+#[test]
+fn backups_open_with_the_unlocked_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = VaultFile::new(dir.path().join("vault.ward"));
+    let v = sample();
+    let session = file.create("master", KDF, &v).unwrap();
+    let ours = backup::export_with_session(&v, &session, "0.0.2").unwrap();
+    assert!(backup::is_container(&ours));
+    assert_eq!(backup::open_with_session(&ours, &session).unwrap().vault, v);
+    // A backup with its own password doesn't open with the session key.
+    let other = backup::export(&v, "a different backup password", KDF, "0.0.2").unwrap();
+    assert!(matches!(backup::open_with_session(&other, &session), Err(Error::WrongPassword)));
+    assert!(!backup::is_container(b"url,username,password\n"));
+}

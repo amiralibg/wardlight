@@ -26,9 +26,10 @@
   <img src="docs/screenshots/passwords-light.png" alt="The Passwords screen: a list of logins on the left, GitHub's details on the right with its one-time code counting down">
 </picture>
 
-> **Early preview (0.0.x).** Passwords, one-time codes, SSH keys and SSH hosts
-> work. Backups and Settings have no screens yet, so keep your current
-> password manager alongside Wardlight for now. See [Status](#status).
+> **Early preview (0.0.x).** Passwords, one-time codes, SSH keys, SSH hosts
+> and backups work. There's no Settings screen yet (you can't change the
+> master password from the app), so keep your current password manager
+> alongside Wardlight for now. See [Status](#status).
 
 ## What it does
 
@@ -42,6 +43,10 @@
   vault key. Copy the `ssh` command, open it in your terminal, import the
   hosts already in `~/.ssh/config`, and write them back into a managed block,
   previewed as a diff first.
+- **Backups**: scheduled encrypted backups with a timeline, encrypted exports
+  (with your master password or one of their own), and imports from a backup,
+  Bitwarden or any CSV with a review of what's new, changed and identical
+  before anything is written. Drop a file on the window to start.
 - **Keyboard first**: every action has a key shown next to it (`C copy`,
   `T code`, `E edit`), and `⌘K` finds anything.
 - **Careful with secrets**: copied passwords clear from the clipboard after
@@ -65,6 +70,12 @@
   <img src="docs/screenshots/ssh-hosts-write-light.png" alt="The write-config dialog: a line diff of ~/.ssh/config where only the lines between the wardlight markers change">
 </picture>
 <p align="center"><sub>Writing hosts to <code>~/.ssh/config</code>: only the lines between Wardlight's markers change, and you see the diff first.</sub></p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-import-dark.png">
+  <img src="docs/screenshots/backup-import-light.png" alt="Importing a Bitwarden export: 1 new, 1 changed, 0 identical, with the one login changed in both places and which version wins">
+</picture>
+<p align="center"><sub>Importing: you see what's new, what changed and which version wins before anything is written.</sub></p>
 
 ## Install
 
@@ -108,8 +119,11 @@ vault full of made-up logins, keys and hosts (the password is
 
 ## Import your passwords
 
-Export from your browser or password manager, then merge the file into your
-vault from a terminal (quit Wardlight first):
+Export from your browser or password manager, then drop the file on
+Wardlight's window (or **Backups → import**). You pick which CSV column is
+which, see what will change, and confirm.
+
+The same works from a terminal (quit Wardlight first):
 
 ```sh
 wardlight import ~/Downloads/passwords.csv --delete-source
@@ -192,7 +206,7 @@ is in [`crates/vault`](crates/vault).
 - [x] SSH keys and SSH hosts, `~/.ssh/config` import and write
 - [x] `wardlight import` for browser and password-manager exports
 - [x] Updates from GitHub releases (in place on macOS)
-- [ ] Backups screen: encrypted export and restore, scheduled backups (the code exists in `crates/vault`; no screen yet)
+- [x] Backups: scheduled backups, encrypted and plain exports, import with review (merge or replace)
 - [ ] Settings screen: change the master password, theme, auto-lock and clipboard times
 - [ ] Password generator popover, a fuller `⌘K` palette
 - [ ] Loading vault keys into `ssh-agent` (today, export a key so ssh can use it)

@@ -331,6 +331,74 @@ pub struct HostsView {
     pub auto_write: bool,
 }
 
+/// Where an import came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportSource {
+    /// A `.wardlight` backup (or a vault file).
+    Wardlight,
+    Bitwarden,
+    Csv,
+}
+
+type OpenJob = mpsc::Receiver<Result<wardlight_vault::backup::BackupPayload, Error>>;
+
+pub enum ImportStep {
+    /// A backup sealed under another password.
+    Password { bytes: Zeroizing<Vec<u8>>, password: Zeroizing<String>, error: Option<String>, job: Option<OpenJob>, focus: u8 },
+    /// CSV: which column is which.
+    Columns { table: wardlight_vault::import::CsvTable, map: wardlight_vault::import::ColumnMap },
+    Review {
+        incoming: Vault,
+        plan: wardlight_vault::merge::MergePlan,
+        /// Replace the vault instead of merging (backups only).
+        replace: bool,
+        manifest: Option<wardlight_vault::backup::Manifest>,
+        skipped: Vec<String>,
+    },
+}
+
+pub struct ImportFlow {
+    pub path: PathBuf,
+    pub source: ImportSource,
+    pub step: ImportStep,
+}
+
+type ExportJob = mpsc::Receiver<Result<Vec<u8>, Error>>;
+
+/// The export dialog.
+pub struct BackupExport {
+    /// 0 encrypted with the master password, 1 with its own password,
+    /// 2 plain JSON, 3 plain CSV.
+    pub kind: u8,
+    pub password: Zeroizing<String>,
+    pub confirm: Zeroizing<String>,
+    /// Plain exports: "I understand this isn't encrypted".
+    pub plain_ok: bool,
+    pub error: Option<String>,
+    /// Encrypting with its own password runs Argon2 off the UI thread.
+    pub job: Option<ExportJob>,
+    /// Bytes waiting for the save dialog's answer.
+    pub ready: Option<Zeroizing<Vec<u8>>>,
+}
+
+/// One scheduled backup in the timeline.
+pub struct TimelineItem {
+    pub path: PathBuf,
+    pub at: i64,
+    /// Items inside (None if it didn't open with this vault's key).
+    pub items: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct BackupsView {
+    pub import: Option<ImportFlow>,
+    pub export: Option<BackupExport>,
+    pub timeline: Vec<TimelineItem>,
+    pub timeline_read_at: Option<f64>,
+    /// The last scheduled backup failed with this.
+    pub auto_error: Option<String>,
+}
+
 pub struct Open {
     pub vault: Vault,
     pub session: Session,
@@ -338,6 +406,7 @@ pub struct Open {
     pub pw: PasswordsView,
     pub keys: KeysView,
     pub hosts: HostsView,
+    pub backups: BackupsView,
     /// `~/.ssh` (a scratch folder in `--demo`).
     pub ssh_dir: PathBuf,
     pub saved_at: i64,
@@ -591,6 +660,7 @@ impl App {
             pw: PasswordsView { selected, ..PasswordsView::default() },
             keys: KeysView::default(),
             hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), ..HostsView::default() },
+            backups: BackupsView::default(),
             ssh_dir: self.paths.ssh.clone(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())
@@ -641,6 +711,38 @@ impl App {
         }
     }
 
+    /// The folder scheduled backups go to.
+    pub fn backup_dir(&self) -> PathBuf {
+        self.settings.backup.dir.clone().unwrap_or_else(|| self.paths.backups.clone())
+    }
+
+    /// When the next scheduled backup is due (Unix ms), if they're on.
+    pub fn next_backup_at(&self) -> Option<i64> {
+        let b = &self.settings.backup;
+        if !b.enabled || !self.is_open() {
+            return None;
+        }
+        Some(b.last.map_or_else(now_ms, |l| l + b.every_hours.max(1) as i64 * 3_600_000))
+    }
+
+    /// Writes a scheduled backup if one is due. Called from the shell's tick.
+    pub fn auto_backup_if_due(&mut self) -> bool {
+        let Some(due) = self.next_backup_at() else { return false };
+        if now_ms() < due {
+            return false;
+        }
+        let dir = self.backup_dir();
+        let keep = self.settings.backup.keep.max(1) as usize;
+        let Some(o) = self.open_mut() else { return false };
+        let res = wardlight_vault::backup::auto_backup(&dir, &o.vault, &o.session, env!("CARGO_PKG_VERSION"), keep);
+        o.backups.timeline_read_at = None;
+        o.backups.auto_error = res.as_ref().err().map(|e| e.to_string());
+        // Try again in an hour after a failure rather than every second.
+        self.settings.backup.last = Some(if res.is_ok() { now_ms() } else { now_ms() - (self.settings.backup.every_hours.max(1) as i64 - 1) * 3_600_000 });
+        self.save_settings();
+        true
+    }
+
     /// Copies something that isn't secret (public keys, commands): no auto-clear.
     pub fn copy_plain(&mut self, value: &str) -> Result<(), String> {
         self.clip.copy(value, "", Duration::ZERO)
@@ -658,5 +760,53 @@ impl App {
         }
         let limit = Duration::from_secs(self.settings.auto_lock_min as u64 * 60);
         Some(limit.saturating_sub(self.activity.get().elapsed()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_app(dir: &std::path::Path) -> App {
+        let paths = Paths::in_dir(dir);
+        let file = VaultFile::new(&paths.vault);
+        let session = file.create("master-password", KdfParams::INSECURE_FAST, &Vault::default()).unwrap();
+        let mut app = App::new(paths, false);
+        app.enter(Vault { entries: vec![Entry::new("GitHub")], ..Vault::default() }, session, 0.0);
+        app
+    }
+
+    #[test]
+    fn scheduled_backup_runs_when_due_and_not_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = open_app(dir.path());
+        assert!(app.next_backup_at().is_none(), "off by default");
+        assert!(!app.auto_backup_if_due());
+        app.settings.backup.enabled = true;
+        assert!(app.next_backup_at().unwrap() <= now_ms(), "the first one is due right away");
+        assert!(app.auto_backup_if_due());
+        let files = wardlight_vault::backup::list_auto_backups(&app.backup_dir()).unwrap();
+        assert_eq!(files.len(), 1);
+        // Opens with the vault's key and holds the vault.
+        let bytes = std::fs::read(&files[0]).unwrap();
+        let o = app.open().unwrap();
+        let p = wardlight_vault::backup::open_with_session(&bytes, &o.session).unwrap();
+        assert_eq!(p.vault.entries[0].title, "GitHub");
+        // Not due again for every_hours.
+        assert!(!app.auto_backup_if_due());
+        let next = app.next_backup_at().unwrap();
+        assert!(next > now_ms() + 23 * 3_600_000);
+        // The schedule survives a restart (it's in settings.json).
+        assert!(Settings::load(&app.paths.settings).backup.last.is_some());
+    }
+
+    #[test]
+    fn no_backups_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = open_app(dir.path());
+        app.settings.backup.enabled = true;
+        app.lock();
+        assert!(app.next_backup_at().is_none());
+        assert!(!app.auto_backup_if_due());
     }
 }

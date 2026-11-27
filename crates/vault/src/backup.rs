@@ -67,10 +67,27 @@ pub fn export_with_session(vault: &Vault, session: &Session, app_version: &str) 
 /// its `.bak` copies) can be restored; they get a synthesized manifest.
 pub fn open(bytes: &[u8], password: &str) -> Result<BackupPayload> {
     let (header, _key, pt) = container::open(bytes, password)?;
-    match header.kind {
-        Kind::Backup => serde_json::from_slice(&pt).map_err(|e| Error::Format(e.to_string())),
+    decode_payload(header.kind, &pt)
+}
+
+/// Opens a backup made under the unlocked vault's key (scheduled backups and
+/// exports that used the master password) without deriving the key again.
+/// Fails with [`Error::WrongPassword`] when it was sealed under another key.
+pub fn open_with_session(bytes: &[u8], session: &Session) -> Result<BackupPayload> {
+    let (header, pt) = container::open_with_key(bytes, session.key())?;
+    decode_payload(header.kind, &pt)
+}
+
+/// Is this a Wardlight container (vault or backup), going by its header?
+pub fn is_container(bytes: &[u8]) -> bool {
+    container::Header::decode(bytes).is_ok()
+}
+
+fn decode_payload(kind: Kind, pt: &[u8]) -> Result<BackupPayload> {
+    match kind {
+        Kind::Backup => serde_json::from_slice(pt).map_err(|e| Error::Format(e.to_string())),
         Kind::Vault => {
-            let vault = crate::store::decode(&pt)?;
+            let vault = crate::store::decode(pt)?;
             let mut p = BackupPayload::new(vault, "unknown");
             p.manifest.created_at = 0;
             Ok(p)

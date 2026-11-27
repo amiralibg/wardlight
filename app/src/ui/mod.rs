@@ -1,6 +1,7 @@
 //! The lumen side of Wardlight: everything under the title bar.
 
 pub mod kit;
+mod backups;
 mod hosts;
 mod keys;
 mod passwords;
@@ -119,6 +120,8 @@ const COMMANDS: &[Command<'static>] = &[
     Command::new("new-key", "Generate SSH key"),
     Command::new("new-host", "New SSH host"),
     Command::new("import-key", "Import SSH key"),
+    Command::new("export-backup", "Export a backup"),
+    Command::new("import-backup", "Import a backup or export"),
     Command::new("check-updates", "Check for updates"),
     Command::new("lock", "Lock vault"),
 ];
@@ -194,6 +197,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
                 Section::Passwords => passwords::view(ui, app, fit),
                 Section::SshKeys => keys::view(ui, app, fit),
                 Section::SshHosts => hosts::view(ui, app, fit),
+                Section::Backups => backups::view(ui, app, fit),
                 other => placeholder::view(ui, other),
             }
         });
@@ -226,6 +230,8 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
         "new-key" => keys::start_generate(app, now),
         "new-host" => hosts::new_host(app),
         "import-key" => keys::start_import(app),
+        "export-backup" => backups::start_export(app),
+        "import-backup" => backups::start_import(app),
         "check-updates" => app.updater.check_now(),
         "lock" => app.lock(),
         _ => {}
