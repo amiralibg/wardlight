@@ -26,10 +26,9 @@
   <img src="docs/screenshots/passwords-light.png" alt="The Passwords screen: a list of logins on the left, GitHub's details on the right with its one-time code counting down">
 </picture>
 
-> **Early preview (0.0.x).** Passwords, one-time codes, SSH keys, SSH hosts
-> and backups work. There's no Settings screen yet (you can't change the
-> master password from the app), so keep your current password manager
-> alongside Wardlight for now. See [Status](#status).
+> **Early preview (0.0.x).** Everything below works, but Wardlight is new and
+> hasn't had a security review. Keep your current password manager alongside
+> it for a while. See [Status](#status).
 
 ## What it does
 
@@ -207,7 +206,7 @@ is in [`crates/vault`](crates/vault).
 - [x] `wardlight import` for browser and password-manager exports
 - [x] Updates from GitHub releases (in place on macOS)
 - [x] Backups: scheduled backups, encrypted and plain exports, import with review (merge or replace)
-- [ ] Settings screen: change the master password, theme, auto-lock and clipboard times
+- [x] Settings: theme, look, accent, auto-lock, clipboard time, remember this device, change the master password, backup schedule
 - [ ] Password generator popover, a fuller `⌘K` palette
 - [ ] Loading vault keys into `ssh-agent` (today, export a key so ssh can use it)
 - [ ] Browser autofill, Touch ID unlock, sync through a folder you choose

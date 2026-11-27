@@ -399,6 +399,23 @@ pub struct BackupsView {
     pub auto_error: Option<String>,
 }
 
+type ChangeJob = mpsc::Receiver<Result<Session, Error>>;
+
+/// The "change master password" dialog.
+pub struct ChangeForm {
+    pub current: Zeroizing<String>,
+    pub new: Zeroizing<String>,
+    pub confirm: Zeroizing<String>,
+    pub error: Option<String>,
+    pub job: Option<ChangeJob>,
+    pub focus: u8,
+}
+
+#[derive(Default)]
+pub struct SettingsView {
+    pub change: Option<ChangeForm>,
+}
+
 pub struct Open {
     pub vault: Vault,
     pub session: Session,
@@ -407,6 +424,7 @@ pub struct Open {
     pub keys: KeysView,
     pub hosts: HostsView,
     pub backups: BackupsView,
+    pub prefs: SettingsView,
     /// `~/.ssh` (a scratch folder in `--demo`).
     pub ssh_dir: PathBuf,
     pub saved_at: i64,
@@ -661,6 +679,7 @@ impl App {
             keys: KeysView::default(),
             hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), ..HostsView::default() },
             backups: BackupsView::default(),
+            prefs: SettingsView::default(),
             ssh_dir: self.paths.ssh.clone(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())

@@ -5,7 +5,7 @@ mod backups;
 mod hosts;
 mod keys;
 mod passwords;
-mod placeholder;
+mod settings;
 mod shell;
 mod unlock;
 mod update;
@@ -198,7 +198,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
                 Section::SshKeys => keys::view(ui, app, fit),
                 Section::SshHosts => hosts::view(ui, app, fit),
                 Section::Backups => backups::view(ui, app, fit),
-                other => placeholder::view(ui, other),
+                Section::Settings => settings::view(ui, app),
             }
         });
         shell::status_bar(ui, app);
