@@ -27,3 +27,8 @@ opt-level = 2
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# gpui 0.2 pins xattr 0.2.3 (through zed-async-tar), which doesn't build on
+# Linux with libc 0.2.190+. The copy in patches/ defines ENOATTR itself.
+[patch.crates-io]
+xattr = { path = "patches/xattr-0.2.3" }

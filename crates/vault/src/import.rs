@@ -234,6 +234,10 @@ pub fn parse_csv(bytes: &[u8]) -> Result<CsvTable> {
 /// a URL nor a username are skipped.
 pub fn csv_entries(table: &CsvTable, map: &ColumnMap) -> Imported {
     let mut out = Imported::default();
+    // Firefox-family exports (Firefox, Zen, LibreWolf) carry Unix-ms
+    // timestamps; using them keeps "newest wins" honest on re-import.
+    let col = |name: &str| table.headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
+    let (created_col, changed_col) = (col("timeCreated"), col("timePasswordChanged"));
     for (i, row) in table.rows.iter().enumerate() {
         let cell = |c: Option<usize>| c.and_then(|c| row.get(c)).map(|s| s.trim().to_owned()).unwrap_or_default();
         let url = cell(map.url);
@@ -258,6 +262,14 @@ pub fn csv_entries(table: &CsvTable, map: &ColumnMap) -> Imported {
         e.folder = (!folder.is_empty()).then_some(folder);
         e.tags = cell(map.tags).split([',', ';']).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
         e.favorite = matches!(cell(map.favorite).to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "x");
+        let ms = |c: Option<usize>| cell(c).parse::<i64>().ok().filter(|&t| t > 0 && t <= now_ms());
+        if let Some(t) = ms(created_col) {
+            e.created_at = t;
+            e.updated_at = t;
+        }
+        if let Some(t) = ms(changed_col) {
+            e.updated_at = t.max(e.created_at);
+        }
         out.entries.push(e);
     }
     let mut folders: Vec<String> = out.entries.iter().filter_map(|e| e.folder.clone()).collect();
@@ -323,6 +335,22 @@ mod tests {
         assert_eq!(imp.entries[0].notes.expose(), "multi\nline");
         assert_eq!(imp.entries[1].title, "example.org");
         assert_eq!(imp.folders, ["Mail"]);
+    }
+
+    #[test]
+    fn firefox_family_export() {
+        // The header row and quoting Firefox and Zen write from about:logins.
+        let csv = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\n\
+                   \"https://github.com\",\"octo\",\"pw1\",,\"https://github.com\",\"{a1}\",\"1600000000000\",\"1700000000000\",\"1650000000000\"\n\
+                   \"https://accounts.example.org\",\"\",\"pin\",,\"\",\"{b2}\",\"bogus\",\"\",\"\"\n";
+        let t = parse_csv(csv.as_bytes()).unwrap();
+        let imp = csv_entries(&t, &ColumnMap::guess(&t.headers));
+        assert_eq!(imp.entries.len(), 2);
+        let gh = &imp.entries[0];
+        assert_eq!((gh.title.as_str(), gh.username.as_str(), gh.password.expose()), ("github.com", "octo", "pw1"));
+        assert_eq!((gh.created_at, gh.updated_at), (1_600_000_000_000, 1_650_000_000_000));
+        assert_eq!(imp.entries[1].title, "accounts.example.org");
+        assert!(imp.entries[1].created_at > 1_700_000_000_000, "unparseable times fall back to now");
     }
 
     #[test]

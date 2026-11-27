@@ -192,12 +192,24 @@ pub fn merge(local: &mut Vault, incoming: &Vault) -> MergePlan {
 
 /// For imports from other apps (no shared ids): gives each incoming entry the
 /// id of a local entry with the same title, username and domain, so merge
-/// treats them as the same login.
+/// treats them as the same login. Browsers title logins by domain, so when
+/// no title matches, a single local entry with the same username and domain
+/// counts too.
 pub fn align_by_identity(local: &Vault, incoming: &mut [Entry]) {
     let key = |e: &Entry| (e.title.trim().to_lowercase(), e.username.trim().to_lowercase(), e.domain().to_lowercase());
+    let site = |e: &Entry| (e.username.trim().to_lowercase(), e.domain().to_lowercase());
     for inc in incoming {
         let k = key(inc);
         if let Some(l) = local.entries.iter().find(|l| key(l) == k) {
+            inc.id = l.id;
+            continue;
+        }
+        let s = site(inc);
+        if s.1.is_empty() {
+            continue;
+        }
+        let mut same_site = local.entries.iter().filter(|l| site(l) == s);
+        if let (Some(l), None) = (same_site.next(), same_site.next()) {
             inc.id = l.id;
         }
     }
@@ -264,5 +276,37 @@ mod tests {
         let mut v = vec![inc];
         align_by_identity(&local, &mut v);
         assert_eq!(v[0].id, l.id);
+    }
+
+    #[test]
+    fn align_browser_logins_by_username_and_domain() {
+        let mut l = entry("GitHub", "x", 10);
+        l.username = "octo".into();
+        l.url = "https://github.com".into();
+        let mut work = entry("GitHub (work)", "z", 10);
+        work.username = "octo-work".into();
+        work.url = "https://github.com".into();
+        let local = Vault { entries: vec![l.clone(), work.clone()], ..Vault::default() };
+        // A browser export titles it by domain.
+        let mut inc = entry("github.com", "y", 20);
+        inc.username = "octo".into();
+        inc.url = "https://github.com/session".into();
+        let mut other = entry("github.com", "w", 20);
+        other.username = "someone-else".into();
+        other.url = "https://github.com".into();
+        let mut v = vec![inc, other.clone()];
+        align_by_identity(&local, &mut v);
+        assert_eq!(v[0].id, l.id);
+        assert_eq!(v[1].id, other.id, "a different username stays a new login");
+        // Two local entries for the same user and site: ambiguous, don't guess.
+        let mut dup = l.clone();
+        dup.id = uuid::Uuid::new_v4();
+        dup.title = "GitHub again".into();
+        let local2 = Vault { entries: vec![l.clone(), dup], ..Vault::default() };
+        let mut v2 = vec![v[0].clone()];
+        v2[0].id = uuid::Uuid::new_v4();
+        let before = v2[0].id;
+        align_by_identity(&local2, &mut v2);
+        assert_eq!(v2[0].id, before);
     }
 }

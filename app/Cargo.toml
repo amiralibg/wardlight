@@ -19,6 +19,7 @@ arboard = "3"
 directories = "5"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 rfd = "0.15"
+rpassword = "7"
 
 [build-dependencies]
 [target.'cfg(windows)'.build-dependencies]

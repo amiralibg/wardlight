@@ -4,8 +4,10 @@
 //! cargo run --release                 # your vault in the platform data dir
 //! cargo run --release -- --demo       # a throwaway demo vault (password: wardlight-demo)
 //! WARDLIGHT_TITLEBAR=windows cargo run -- --demo   # preview another OS's title bar
+//! wardlight import passwords.csv                  # merge a browser export (see cli.rs)
 //! ```
 
+mod cli;
 mod clip;
 mod config;
 mod demo;
@@ -214,6 +216,9 @@ impl App {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("import") {
+        std::process::exit(cli::run(&args[2..]));
+    }
     let demo = args.iter().any(|a| a == "--demo");
     let vault_arg = args.iter().position(|a| a == "--vault").and_then(|i| args.get(i + 1)).map(PathBuf::from);
 
