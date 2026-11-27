@@ -11,6 +11,9 @@
 //   wiggle <seconds>       keep nudging the pointer (GPUI only redraws a
 //                          non-key window around input)
 //
+// click/type/key first activate Wardlight and exit with status 3, sending
+// nothing, if it doesn't become the frontmost app.
+//
 // Needs Accessibility permission for the terminal that runs it.
 
 import AppKit
@@ -114,6 +117,26 @@ func type(_ s: String) {
             u?.post(tap: .cghidEventTap)
         }
     }
+}
+
+/// Input goes through the global HID tap, so it lands in whatever app is
+/// in front. Bring Wardlight forward and refuse to send anything unless it
+/// really is frontmost, so keys never leak into another app.
+func requireFront() {
+    if let app = NSRunningApplication(processIdentifier: pid), !app.isActive {
+        app.activate()
+        for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+            usleep(50_000)
+        }
+    }
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        FileHandle.standardError.write("wardlight is not the frontmost app; not sending input\n".data(using: .utf8)!)
+        exit(3)
+    }
+}
+
+if ["click", "type", "key"].contains(args[2]) {
+    requireFront()
 }
 
 switch args[2] {

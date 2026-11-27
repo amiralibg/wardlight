@@ -10,6 +10,7 @@ mod clip;
 mod config;
 mod demo;
 mod keychain;
+mod pick;
 mod state;
 mod titlebar;
 mod ui;
@@ -79,8 +80,29 @@ impl Shell {
             if panel.read(cx).state().theme_changed {
                 shell.rebuild(window, cx);
             }
+            if panel.read(cx).state().pick.is_some() {
+                shell.pick(window, cx);
+            }
             cx.notify();
         })
+    }
+
+    /// Runs a file dialog the view asked for. Dialogs run here, outside the
+    /// lumen frame, on GPUI's foreground executor.
+    fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut req = None;
+        self.panel.update(cx, |p, cx| p.update(cx, |app| req = app.pick.take()));
+        let Some(req) = req else { return };
+        let purpose = req.purpose;
+        let task = pick::run(req);
+        cx.spawn_in(window, async move |this, cx| {
+            let path = task.await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.panel.update(cx, |p, cx| p.update(cx, |app| app.picked = Some((purpose, path))));
+                shell.panel.read(cx).focus_handle().focus(window);
+            });
+        })
+        .detach();
     }
 
     /// The light/dark preference changed: LumenView pins its mode at

@@ -4,6 +4,7 @@
 
 use wardlight_vault::generator::{self, PasswordRules, Recipe};
 use wardlight_vault::time::now_ms;
+use wardlight_ssh::keys::{self as sshkeys, Kind};
 use wardlight_vault::{Entry, Hidden, SshHost, Vault};
 
 pub const PASSWORD: &str = "wardlight-demo";
@@ -69,12 +70,31 @@ pub fn vault() -> Vault {
         tags: tags.iter().map(|t| t.to_string()).collect(),
         ..SshHost::default()
     };
-    let ssh_hosts = vec![
+    let key = |name: &str, kind: Kind, comment: &str, age_days: i64| {
+        let mut k = sshkeys::to_vault(sshkeys::generate(kind, comment).expect("demo key"), name);
+        k.created_at = now_ms() - age_days * DAY;
+        k.updated_at = k.created_at;
+        k
+    };
+    let ssh_keys = vec![
+        key("deploy-2026", Kind::Ed25519, "deploy@northwind", 316),
+        key("laptop", Kind::Ed25519, "sam@laptop", 540),
+        key("github-signing", Kind::Ed25519, "sam@northwind.dev", 410),
+        // 2048 keeps demo startup quick; the app generates 4096.
+        key("legacy-nas", Kind::Rsa(2048), "admin@nas", 1300),
+        key("ci-runner", Kind::Ed25519, "ci@northwind", 120),
+    ];
+    let mut ssh_hosts = vec![
         host("bastion", "bastion.northwind.dev", "sam", 2222, "", &["prod"]),
         host("prod-api", "10.20.0.14", "deploy", 22, "bastion", &["prod"]),
         host("prod-db", "10.20.0.31", "postgres", 22, "bastion", &["prod"]),
         host("staging-web", "staging.northwind.dev", "deploy", 22, "", &["staging"]),
         host("nas", "192.168.1.20", "admin", 22, "", &["home-lab"]),
     ];
-    Vault { entries, ssh_hosts, folders: vec!["work".into(), "personal".into(), "finance".into(), "infra".into()], ..Vault::default() }
+    for (h, k) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, 3)] {
+        ssh_hosts[h].key_id = Some(ssh_keys[k].id);
+    }
+    ssh_hosts[1].options = vec![("ServerAliveInterval".into(), "30".into())];
+    ssh_hosts[2].options = vec![("LocalForward".into(), "5432 localhost:5432".into())];
+    Vault { entries, ssh_keys, ssh_hosts, folders: vec!["work".into(), "personal".into(), "finance".into(), "infra".into()], ..Vault::default() }
 }

@@ -1,6 +1,7 @@
 //! The lumen side of Wardlight: everything under the title bar.
 
 pub mod kit;
+mod keys;
 mod passwords;
 mod placeholder;
 mod shell;
@@ -44,6 +45,14 @@ pub fn ward_look(pref: LookPref) -> Look {
         LookPref::Windows => Look::windows(),
         LookPref::Gnome => Look::gnome(),
     };
+    // The Mac and Windows looks size controls for dense toolbars (24 pt
+    // fields); Wardlight's forms want roomier ones on every platform.
+    let c = &mut look.control;
+    for (i, min) in [30.0_f32, 36.0, 42.0].into_iter().enumerate() {
+        c.height[i] = c.height[i].max(min);
+        c.pad_x[i] = c.pad_x[i].max([10.0, 12.0, 16.0][i]);
+        c.radius[i] = c.radius[i].max([7.0, 8.0, 10.0][i]);
+    }
     let d = look.neutrals_mut(Mode::Dark);
     d.background = Color::hex(0x030304);
     d.surface = Color::hex(0x0B0B0E);
@@ -105,6 +114,8 @@ const COMMANDS: &[Command<'static>] = &[
     Command::new("go-backups", "Go to Backups"),
     Command::new("go-settings", "Go to Settings"),
     Command::new("new-entry", "New password"),
+    Command::new("new-key", "Generate SSH key"),
+    Command::new("import-key", "Import SSH key"),
     Command::new("lock", "Lock vault"),
 ];
 
@@ -132,6 +143,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
             shell::sidebar(ui, app, fit);
             match section {
                 Section::Passwords => passwords::view(ui, app, fit),
+                Section::SshKeys => keys::view(ui, app, fit),
                 other => placeholder::view(ui, other),
             }
         });
@@ -139,13 +151,13 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
     });
     let mut open = app.palette;
     if let Some(cmd) = ui.command_palette("palette", &mut open, COMMANDS).placeholder("Go to anything, run any action").show() {
-        run_command(app, cmd);
+        run_command(app, cmd, ui.time());
         open = false;
     }
     app.palette = open;
 }
 
-fn run_command(app: &mut App, cmd: &str) {
+fn run_command(app: &mut App, cmd: &str, now: f64) {
     let go = |app: &mut App, s| {
         if let Some(o) = app.open_mut() {
             o.section = s;
@@ -161,6 +173,8 @@ fn run_command(app: &mut App, cmd: &str) {
             go(app, Section::Passwords);
             passwords::new_entry(app);
         }
+        "new-key" => keys::start_generate(app, now),
+        "import-key" => keys::start_import(app),
         "lock" => app.lock(),
         _ => {}
     }
@@ -175,7 +189,11 @@ fn shortcuts(ui: &mut Ui, app: &mut App) {
         return;
     }
     if ui.shortcut_pressed('n') {
-        run_command(app, "new-entry");
+        let now = ui.time();
+        match app.open().map(|o| o.section) {
+            Some(Section::SshKeys) => run_command(app, "new-key", now),
+            _ => run_command(app, "new-entry", now),
+        }
     }
     for s in Section::ALL {
         let ch = s.shortcut().chars().next().unwrap();

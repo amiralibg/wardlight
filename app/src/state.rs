@@ -2,6 +2,7 @@
 //! reads it for the title bar and drives the timers.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -160,11 +161,133 @@ impl PasswordsView {
     }
 }
 
+/// What a file dialog is for. The view asks with [`App::pick`]; the GPUI
+/// shell runs the dialog (rfd) and hands the path back in [`App::picked`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickFor {
+    ImportKey,
+    ExportKey,
+    BackupExport,
+    BackupImport,
+    BackupDir,
+}
+
+#[derive(Clone, Debug)]
+pub struct PickRequest {
+    pub purpose: PickFor,
+    pub kind: PickKind,
+    pub title: String,
+    pub dir: Option<PathBuf>,
+    /// Suggested file name (save dialogs).
+    pub name: Option<String>,
+    /// (label, extensions without dots)
+    pub filters: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickKind {
+    Open,
+    Save,
+    Folder,
+}
+
+impl PickRequest {
+    pub fn new(purpose: PickFor, kind: PickKind, title: impl Into<String>) -> Self {
+        Self { purpose, kind, title: title.into(), dir: None, name: None, filters: Vec::new() }
+    }
+    pub fn dir(mut self, d: Option<PathBuf>) -> Self {
+        self.dir = d;
+        self
+    }
+    pub fn name(mut self, n: impl Into<String>) -> Self {
+        self.name = Some(n.into());
+        self
+    }
+    pub fn filter(mut self, label: &str, exts: &[&str]) -> Self {
+        self.filters.push((label.into(), exts.iter().map(|e| e.to_string()).collect()));
+        self
+    }
+}
+
+type KeyJob = mpsc::Receiver<Result<wardlight_ssh::keys::KeyPair, String>>;
+
+/// The "generate key" dialog.
+pub struct GenForm {
+    /// Frames left to pull focus to the first field (the dialog focuses its
+    /// last button on open, so ask on the first two frames).
+    pub focus: u8,
+    pub name: String,
+    pub comment: String,
+    /// 0 ed25519, 1 RSA 4096.
+    pub kind: u8,
+    pub error: Option<String>,
+    pub job: Option<KeyJob>,
+    pub started: f64,
+}
+
+/// The "import key" dialog, after a file was picked.
+pub struct ImportForm {
+    /// Frames left to pull focus to the first field (the dialog focuses its
+    /// last button on open, so ask on the first two frames).
+    pub focus: u8,
+    pub path: PathBuf,
+    pub text: Zeroizing<String>,
+    pub name: String,
+    pub encrypted: bool,
+    pub passphrase: Zeroizing<String>,
+    pub error: Option<String>,
+}
+
+/// The "export private key" dialog.
+pub struct ExportForm {
+    /// Frames left to pull focus to the first field (the dialog focuses its
+    /// last button on open, so ask on the first two frames).
+    pub focus: u8,
+    pub key: Uuid,
+    pub path: String,
+    pub passphrase: Zeroizing<String>,
+    pub overwrite: bool,
+    pub error: Option<String>,
+}
+
+/// Rename (and delete) dialog.
+pub struct RenameForm {
+    /// Frames left to pull focus to the first field (the dialog focuses its
+    /// last button on open, so ask on the first two frames).
+    pub focus: u8,
+    pub key: Uuid,
+    pub name: String,
+    pub comment: String,
+    pub confirm_delete: bool,
+}
+
+#[derive(Default)]
+pub struct KeysView {
+    pub query: String,
+    pub selected: Option<Uuid>,
+    pub detail: bool,
+    pub shown_at: f64,
+    pub generate: Option<GenForm>,
+    pub import: Option<ImportForm>,
+    pub export: Option<ExportForm>,
+    pub rename: Option<RenameForm>,
+}
+
+#[derive(Default)]
+pub struct HostsView {
+    pub query: String,
+    pub selected: Option<Uuid>,
+    pub detail: bool,
+    pub shown_at: f64,
+}
+
 pub struct Open {
     pub vault: Vault,
     pub session: Session,
     pub section: Section,
     pub pw: PasswordsView,
+    pub keys: KeysView,
+    pub hosts: HostsView,
     pub saved_at: i64,
     pub save_error: Option<String>,
 }
@@ -206,6 +329,10 @@ pub struct App {
     pub applied_theme: ThemePref,
     /// Narrow window, set by the view each frame (the title bar reads it).
     pub narrow: bool,
+    /// A file dialog the shell should open.
+    pub pick: Option<PickRequest>,
+    /// The answer: `None` path means cancelled.
+    pub picked: Option<(PickFor, Option<PathBuf>)>,
 }
 
 impl App {
@@ -227,6 +354,8 @@ impl App {
             demo,
             theme_changed: false,
             narrow: false,
+            pick: None,
+            picked: None,
         }
     }
 
@@ -392,6 +521,8 @@ impl App {
             session,
             section: Section::Passwords,
             pw: PasswordsView { selected, ..PasswordsView::default() },
+            keys: KeysView::default(),
+            hosts: HostsView::default(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())
                 .and_then(|m| m.modified())
@@ -413,6 +544,8 @@ impl App {
         }
         self.clip.clear_if_ours();
         self.palette = false;
+        self.pick = None;
+        self.picked = None;
         self.phase = Phase::Locked(UnlockForm::default());
         self.ward = Ward::Rest;
     }
@@ -429,6 +562,19 @@ impl App {
                 Err(e) => o.save_error = Some(e.to_string()),
             }
         }
+    }
+
+    /// Takes the dialog answer if it's for `purpose`.
+    pub fn take_picked(&mut self, purpose: PickFor) -> Option<Option<PathBuf>> {
+        match &self.picked {
+            Some((p, _)) if *p == purpose => self.picked.take().map(|(_, path)| path),
+            _ => None,
+        }
+    }
+
+    /// Copies something that isn't secret (public keys, commands): no auto-clear.
+    pub fn copy_plain(&mut self, value: &str) -> Result<(), String> {
+        self.clip.copy(value, "", Duration::ZERO)
     }
 
     pub fn copy(&mut self, value: &str, what: &str) -> Result<(), String> {

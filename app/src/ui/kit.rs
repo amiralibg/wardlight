@@ -280,3 +280,160 @@ pub fn mark(ui: &mut Ui, size: f32, alpha: f32, shift: f32) {
         Some(Box::new(move |cx, rect| paint_mark(cx.painter, rect.center() + vec2(shift, 0.0), rect.width() / 64.0, r, c, alpha))),
     );
 }
+
+/// `⌘X` on macOS, `Ctrl+X` elsewhere.
+pub fn cmd(key: &str) -> String {
+    if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl+{key}") }
+}
+
+/// Cubic ease-out entrance for the `n`th list row, shown since `since`.
+pub fn appear(ui: &mut Ui, since: f64, n: usize) -> f32 {
+    let t = (((ui.time() - since) as f32 - n.min(14) as f32 * 0.03) / 0.28).clamp(0.0, 1.0);
+    let a = if ui.reduced_motion() { 1.0 } else { 1.0 - (1.0 - t).powi(3) };
+    if a < 1.0 {
+        ui.request_repaint_after(1.0 / 60.0);
+    }
+    a
+}
+
+/// What a list row shows on its left.
+pub enum Glyph<'a> {
+    Letter(&'a str),
+    Icon(&'a str),
+}
+
+/// One list row: ring glyph, title, mono subtitle, a mono flag on the right.
+/// `id` must be unique in the list. Returns true when clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn item_row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    glyph: Glyph,
+    title: &str,
+    sub: &str,
+    flag: Option<(&str, Color)>,
+    selected: bool,
+    appear: f32,
+) -> bool {
+    let id = ui.make_id(("item", id));
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.2, Ease::Out);
+    let sel = ui.fade(id, 1, selected, 0.14, 0.14, Ease::Out);
+    let (hov, sel_c) = (ui.color(Token::Hover), ui.color(Token::Accent).with_alpha(0.10));
+    let offset = vec2(0.0, (1.0 - appear) * 8.0);
+    ui.column().fill_width().layer(appear, offset).show(|ui| {
+        ui.begin(
+            Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(10.0, 8.0), gap: 11.0, align: Align::Center, ..Style::default() },
+            Some(id),
+            Sense::CLICK,
+            CursorIcon::Pointer,
+            false,
+            Some(Box::new(move |cx, r| {
+                let fill = Color::TRANSPARENT.mix(hov, hover).mix(sel_c, sel);
+                cx.painter.rrect(r, Corners::all(10.0), fill, 0.0, Color::TRANSPARENT);
+            })),
+        );
+        match glyph {
+            Glyph::Letter(l) => ring_glyph(ui, l, None, 34.0, sel),
+            Glyph::Icon(i) => ring_glyph(ui, "", Some(i), 34.0, sel),
+        }
+        ui.column().fill_width().gap(1).show(|ui| {
+            let fg = ui.color(Token::Foreground);
+            let st = ui.text_style(TextRole::BodyStrong);
+            ui.text_leaf(title.to_owned(), st, fg, false, true, Style { width: Size::FILL, ..Style::default() });
+            let muted = ui.color(Token::TextMuted);
+            let mut ms = ui.text_style(TextRole::Mono);
+            ms.size = 11.5;
+            ms.line_height = 16.0;
+            ui.text_leaf(sub.to_owned(), ms, muted, false, true, Style { width: Size::FILL, ..Style::default() });
+        });
+        if let Some((f, c)) = flag {
+            mono(ui, f, 10.5, c);
+        }
+        ui.end();
+    });
+    ix.clicked
+}
+
+/// Dithered strength meter and bit count for a password or passphrase.
+pub fn strength_meter(ui: &mut Ui, pw: &str) {
+    use wardlight_vault::generator::{self, Strength};
+    let bits = generator::estimate_bits(pw);
+    let on = if pw.is_empty() { 0 } else { ((bits / 15.0).round() as usize).clamp(1, 8) };
+    let color = match generator::strength(pw) {
+        Strength::VeryWeak | Strength::Weak => ui.color(Token::Danger),
+        Strength::Fair => ui.color(Token::Warning),
+        _ => ui.color(Token::Success),
+    };
+    dither_meter(ui, 8, on, color, vec2(9.0, 9.0));
+    let c = ui.color(Token::TextMuted);
+    mono(ui, format!("{} bits", bits.round() as u32), 11.0, c);
+}
+
+/// A small mono label above a field (dialogs).
+pub fn field_label(ui: &mut Ui, s: &str) {
+    let c = ui.color(Token::TextMuted);
+    mono(ui, s, 11.0, c);
+}
+
+/// A flat tinted note with an icon: amber for cautions, red for danger.
+pub fn note(ui: &mut Ui, icon: &str, text: impl Into<String>, danger: bool) {
+    let tint = if danger { ui.color(Token::Danger) } else { core(ui) };
+    let fill = tint.with_alpha(if ui.mode() == Mode::Dark { 0.13 } else { 0.11 });
+    ui.begin(
+        Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(12.0, 10.0), gap: 8.0, align: Align::Start, ..Style::default() },
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        false,
+        Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(10.0), fill, 0.0, Color::TRANSPARENT))),
+    );
+    let ic = if danger { tint } else { ui.color(Token::TextSecondary) };
+    ui.icon_leaf(icon, 14.0, ic);
+    let sec = ui.color(Token::TextSecondary);
+    let mut st = ui.text_style(TextRole::Body);
+    st.size = 12.5;
+    st.line_height = 18.0;
+    ui.text_leaf(text, st, sec, true, false, Style { width: Size::FILL, ..Style::default() });
+    ui.end();
+}
+
+/// A mono block on the background color (public keys, commands).
+pub fn code_block(ui: &mut Ui, s: impl Into<String>) {
+    let bg = ui.color(Token::Background);
+    let line = ui.color(Token::BorderSubtle);
+    let sec = ui.color(Token::TextSecondary);
+    ui.begin(
+        Style { width: Size::FILL, pad: Sides::xy(12.0, 10.0), ..Style::default() },
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        false,
+        Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(10.0), bg, 1.0, line))),
+    );
+    let mut st = ui.text_style(TextRole::Mono);
+    st.size = 11.5;
+    st.line_height = 18.0;
+    ui.text_leaf(s, st, sec, true, false, Style { width: Size::FILL, ..Style::default() });
+    ui.end();
+}
+
+/// Short form of a `SHA256:…` fingerprint for list rows.
+pub fn short_fp(fp: &str) -> String {
+    let body = fp.strip_prefix("SHA256:").unwrap_or(fp);
+    let n = body.chars().count();
+    if n <= 10 {
+        return fp.to_owned();
+    }
+    let head: String = body.chars().take(4).collect();
+    let tail: String = body.chars().skip(n - 3).collect();
+    format!("SHA256:{head}…{tail}")
+}
+
+/// Mono text that wraps and fills the width.
+pub fn mono_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
+    let mut st = ui.text_style(TextRole::Mono);
+    st.line_height = (st.line_height * size / st.size).round();
+    st.size = size;
+    ui.text_leaf(s, st, color, true, false, Style { width: Size::FILL, ..Style::default() });
+}

@@ -159,6 +159,23 @@ pub fn to_vault(kp: KeyPair, name: &str) -> SshKey {
     }
 }
 
+/// A short type label for a public key line: `ed25519`, `rsa 4096`,
+/// `ecdsa p256`. Falls back to the algorithm name.
+pub fn type_label(public_openssh: &str) -> String {
+    let Ok(key) = ssh_key::PublicKey::from_openssh(public_openssh.trim()) else {
+        return public_openssh.split_whitespace().next().unwrap_or("").trim_start_matches("ssh-").to_owned();
+    };
+    match key.key_data() {
+        ssh_key::public::KeyData::Ed25519(_) => "ed25519".into(),
+        ssh_key::public::KeyData::Rsa(r) => {
+            let bytes = r.n.as_positive_bytes().map(|b| b.len()).unwrap_or(0);
+            format!("rsa {}", bytes * 8)
+        }
+        ssh_key::public::KeyData::Ecdsa(e) => format!("ecdsa {}", e.curve().as_str().trim_start_matches("nist")),
+        _ => key.algorithm().as_str().trim_start_matches("ssh-").to_owned(),
+    }
+}
+
 /// A file-name-safe slug for a key name (`deploy-2026`).
 pub fn slug(name: &str) -> String {
     let s: String = name
@@ -232,6 +249,15 @@ mod tests {
         }
         let read_back = fs::read_to_string(&path).unwrap();
         assert_eq!(import(&read_back, Some("pw")).unwrap().fingerprint, kp.fingerprint);
+    }
+
+    #[test]
+    fn type_labels() {
+        let ed = generate(Kind::Ed25519, "x").unwrap();
+        assert_eq!(type_label(&ed.public_openssh), "ed25519");
+        let rsa = generate(Kind::Rsa(2048), "x").unwrap();
+        assert_eq!(type_label(&rsa.public_openssh), "rsa 2048");
+        assert_eq!(type_label("ssh-foo AAAA"), "foo");
     }
 
     #[test]

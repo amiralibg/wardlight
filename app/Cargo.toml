@@ -10,6 +10,7 @@ default-run = "wardlight"
 gpui = "0.2.2"
 lumen-gpui = { path = "../../lumen/crates/lumen-gpui" }
 wardlight-vault.workspace = true
+wardlight-ssh.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

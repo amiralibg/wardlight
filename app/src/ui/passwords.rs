@@ -2,14 +2,10 @@
 
 use std::collections::HashMap;
 
-use lumen_gpui::lumen_core::input::CursorIcon;
-use lumen_gpui::lumen_core::layout::{Dir, Size, Style};
-use lumen_gpui::lumen_core::math::Corners;
-use lumen_gpui::lumen_core::ui::Sense;
 use lumen_gpui::lumen_core::widgets::Toast;
-use lumen_gpui::lumen_core::{Align, Color, Ease, Justify, Key, Sides, TextRole, Token, Ui, vec2};
+use lumen_gpui::lumen_core::{Align, Justify, Key, Sides, TextRole, Token, Ui};
 use uuid::Uuid;
-use wardlight_vault::generator::{self, Recipe, Strength};
+use wardlight_vault::generator::{self, Recipe};
 use wardlight_vault::search;
 use wardlight_vault::totp::Totp;
 use wardlight_vault::{Entry, Hidden};
@@ -72,64 +68,19 @@ fn initial(title: &str) -> String {
     title.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "·".into())
 }
 
-/// One list row: ring glyph, title, mono subtitle, flags.
 fn entry_row(ui: &mut Ui, e: &Entry, selected: bool, reused: bool, appear: f32) -> bool {
-    let id = ui.make_id(("entry", e.id));
-    let ix = ui.interact(id, Sense::CLICK, false);
-    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.2, Ease::Out);
-    let sel = ui.fade(id, 1, selected, 0.14, 0.14, Ease::Out);
-    let (hov, sel_c) = (ui.color(Token::Hover), ui.color(Token::Accent).with_alpha(0.10));
-    let offset = vec2(0.0, (1.0 - appear) * 8.0);
-    ui.column().fill_width().layer(appear, offset).show(|ui| {
-        ui.begin(
-            Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(10.0, 8.0), gap: 11.0, align: Align::Center, ..Style::default() },
-            Some(id),
-            Sense::CLICK,
-            CursorIcon::Pointer,
-            false,
-            Some(Box::new(move |cx, r| {
-                let fill = Color::TRANSPARENT.mix(hov, hover).mix(sel_c, sel);
-                cx.painter.rrect(r, Corners::all(10.0), fill, 0.0, Color::TRANSPARENT);
-            })),
-        );
-        kit::ring_glyph(ui, &initial(&e.title), None, 34.0, sel);
-        ui.column().fill_width().gap(1).show(|ui| {
-            let fg = ui.color(Token::Foreground);
-            let st = ui.text_style(TextRole::BodyStrong);
-            ui.text_leaf(
-                if e.title.is_empty() { "Untitled".to_owned() } else { e.title.clone() },
-                st,
-                fg,
-                false,
-                true,
-                Style { width: Size::FILL, ..Style::default() },
-            );
-            let sub = if e.username.is_empty() { e.domain().to_owned() } else { e.username.clone() };
-            let muted = ui.color(Token::TextMuted);
-            let mut ms = ui.text_style(TextRole::Mono);
-            ms.size = 11.5;
-            ms.line_height = 16.0;
-            ui.text_leaf(sub, ms, muted, false, true, Style { width: Size::FILL, ..Style::default() });
-        });
-        let muted = ui.color(Token::TextMuted);
-        let danger = ui.color(Token::Danger);
-        if reused {
-            kit::mono(ui, "reused", 10.5, danger);
-        } else {
-            let mut flags = String::new();
-            if !e.totp.is_empty() {
-                flags.push_str("2fa");
-            }
-            if e.favorite {
-                flags.push_str(if flags.is_empty() { "★" } else { " ★" });
-            }
-            if !flags.is_empty() {
-                kit::mono(ui, flags, 10.5, muted);
-            }
-        }
-        ui.end();
-    });
-    ix.clicked
+    let sub = if e.username.is_empty() { e.domain().to_owned() } else { e.username.clone() };
+    let title = if e.title.is_empty() { "Untitled".to_owned() } else { e.title.clone() };
+    let (muted, danger) = (ui.color(Token::TextMuted), ui.color(Token::Danger));
+    let mut flags = String::new();
+    if !e.totp.is_empty() {
+        flags.push_str("2fa");
+    }
+    if e.favorite {
+        flags.push_str(if flags.is_empty() { "★" } else { " ★" });
+    }
+    let flag = if reused { Some(("reused", danger)) } else { (!flags.is_empty()).then_some((flags.as_str(), muted)) };
+    kit::item_row(ui, ("entry", e.id), kit::Glyph::Letter(&initial(&e.title)), &title, &sub, flag, selected, appear)
 }
 
 fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<String, usize>, acts: &mut Vec<Act>, hints: bool) {
@@ -138,7 +89,6 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
         Fit::Medium => Some(290.0),
         Fit::Narrow => None,
     };
-    let now = ui.time();
     let col = ui.column().fill_height().pad(Sides { left: 6.0, right: 8.0, top: 10.0, bottom: 6.0 }).gap(8);
     let col = match width {
         Some(w) => col.width(w),
@@ -191,11 +141,7 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
             ui.column().fill_width().gap(2).show(|ui| {
                 for (n, &i) in idx.iter().enumerate() {
                     let e = &o.vault.entries[i];
-                    let t = (((now - o.pw.shown_at) as f32 - n.min(14) as f32 * 0.03) / 0.28).clamp(0.0, 1.0);
-                    let appear = if ui.reduced_motion() { 1.0 } else { 1.0 - (1.0 - t).powi(3) };
-                    if appear < 1.0 {
-                        ui.request_repaint_after(1.0 / 60.0);
-                    }
+                    let appear = kit::appear(ui, o.pw.shown_at, n);
                     let is_reused = !e.password.is_empty() && reused.get(e.password.expose()).copied().unwrap_or(0) > 1;
                     if entry_row(ui, e, o.pw.selected == Some(e.id), is_reused, appear) {
                         acts.push(Act::Select(e.id));
@@ -208,20 +154,6 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
             ui.row().pad(Sides::xy(8.0, 4.0)).show(|ui| kit::mono(ui, "↑↓ move · C copy · U user · T code · E edit", 11.0, c));
         }
     });
-}
-
-fn strength_meter(ui: &mut Ui, pw: &str) {
-    let bits = generator::estimate_bits(pw);
-    let s = generator::strength(pw);
-    let on = ((bits / 15.0).round() as usize).clamp(1, 8);
-    let color = match s {
-        Strength::VeryWeak | Strength::Weak => ui.color(Token::Danger),
-        Strength::Fair => ui.color(Token::Warning),
-        _ => ui.color(Token::Success),
-    };
-    kit::dither_meter(ui, 8, on, color, vec2(9.0, 9.0));
-    let c = ui.color(Token::TextMuted);
-    kit::mono(ui, format!("{} bits", bits.round() as u32), 11.0, c);
 }
 
 fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
@@ -299,7 +231,7 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                                     } else {
                                         kit::mono(ui, format!("hidden · {} chars", e.password.expose().chars().count()), 13.0, muted);
                                     }
-                                    strength_meter(ui, e.password.expose());
+                                    kit::strength_meter(ui, e.password.expose());
                                 });
                             },
                             |ui| {
