@@ -123,6 +123,50 @@ const COMMANDS: &[Command<'static>] = &[
 
 /// The whole lumen view.
 pub fn root(ui: &mut Ui, app: &mut App) {
+    let probe = perf::start();
+    root_inner(ui, app);
+    perf::end(ui, probe);
+}
+
+/// `WARDLIGHT_PERF=1`: redraw continuously and print how long building a
+/// frame takes (the lumen side; GPUI's layout and paint come on top).
+mod perf {
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+
+    use lumen_gpui::lumen_core::Ui;
+
+    thread_local! {
+        static ON: bool = std::env::var_os("WARDLIGHT_PERF").is_some();
+        static SAMPLES: RefCell<Vec<Duration>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn start() -> Option<Instant> {
+        ON.with(|on| on.then(Instant::now))
+    }
+
+    pub fn end(ui: &mut Ui, t: Option<Instant>) {
+        let Some(t) = t else { return };
+        let d = t.elapsed();
+        ui.request_repaint_after(0.0);
+        SAMPLES.with(|s| {
+            let mut s = s.borrow_mut();
+            s.push(d);
+            if s.len() == 240 {
+                s.sort();
+                let avg = s.iter().sum::<Duration>() / s.len() as u32;
+                eprintln!("frame build: avg {:.2} ms, p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms", ms(avg), ms(s[120]), ms(s[228]), ms(s[239]));
+                s.clear();
+            }
+        });
+    }
+
+    fn ms(d: Duration) -> f64 {
+        d.as_secs_f64() * 1000.0
+    }
+}
+
+fn root_inner(ui: &mut Ui, app: &mut App) {
     apply_theme(ui, app);
     let now = ui.time();
     if app.poll(now) {

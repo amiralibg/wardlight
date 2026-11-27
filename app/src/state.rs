@@ -327,6 +327,8 @@ pub struct HostsView {
     pub config: Option<ConfigCache>,
     /// Pending config changes, by alias (from the cache).
     pub pending: wardlight_ssh::config::Pending,
+    /// Screenshot mode: open the write preview on the first frame.
+    pub auto_write: bool,
 }
 
 pub struct Open {
@@ -383,6 +385,10 @@ pub struct App {
     pub pick: Option<PickRequest>,
     /// The answer: `None` path means cancelled.
     pub picked: Option<(PickFor, Option<PathBuf>)>,
+    /// Screenshot mode (`--demo --open`): the section to show after unlock.
+    pub open_at: Option<Section>,
+    /// Screenshot mode: open the "write config" preview on SSH Hosts.
+    pub auto_write: bool,
 }
 
 impl App {
@@ -406,6 +412,8 @@ impl App {
             narrow: false,
             pick: None,
             picked: None,
+            open_at: None,
+            auto_write: false,
         }
     }
 
@@ -429,6 +437,14 @@ impl App {
 
     pub fn save_settings(&mut self) {
         let _ = self.settings.save(&self.paths.settings);
+    }
+
+    /// Screenshot mode: unlock the demo vault without typing.
+    pub fn auto_unlock(&mut self, password: &str) {
+        if let Phase::Locked(form) = &mut self.phase {
+            form.password = Zeroizing::new(password.to_owned());
+        }
+        self.start_unlock(0.0);
     }
 
     /// Starts deriving the key on a worker thread.
@@ -569,10 +585,10 @@ impl App {
         self.phase = Phase::Open(Box::new(Open {
             vault,
             session,
-            section: Section::Passwords,
+            section: self.open_at.take().unwrap_or(Section::Passwords),
             pw: PasswordsView { selected, ..PasswordsView::default() },
             keys: KeysView::default(),
-            hosts: HostsView::default(),
+            hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), ..HostsView::default() },
             ssh_dir: self.paths.ssh.clone(),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())

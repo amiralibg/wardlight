@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Wardlight patch: libc renamed uint32_t; this copy is frozen at 0.2.3.
 //! A pure-Rust library to manage extended attributes.
 //!
 //! It provides support for manipulating extended attributes

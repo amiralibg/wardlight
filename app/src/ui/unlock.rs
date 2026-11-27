@@ -22,10 +22,16 @@ fn ward(ui: &mut Ui, app: &mut App, size: f32) {
             if calm {
                 (0.0, border, 0.0, 1.0)
             } else {
-                // A slow breath: the ring leans toward the accent and back every 5 s.
+                // A slow breath: the ring leans toward the accent and back every
+                // 5 s. It settles 10 s after the last input, so an idle lock
+                // screen doesn't redraw (each frame repaints the dithered band).
+                let idle = app.activity.get().elapsed().as_secs_f32();
+                let amp = ((10.0 - idle) / 2.0).clamp(0.0, 1.0);
                 let b = 0.5 - 0.5 * (now as f32 * std::f32::consts::TAU / 5.0).cos();
-                ui.request_repaint_after(1.0 / 30.0);
-                (30.0, border.mix(accent, 0.08 + 0.22 * b), 0.0, 1.0)
+                if amp > 0.0 {
+                    ui.request_repaint_after(1.0 / 30.0);
+                }
+                (30.0, border.mix(accent, 0.08 + 0.22 * b * amp), 0.0, 1.0)
             }
         }
         Ward::Deriving { since } => {

@@ -221,6 +221,14 @@ fn main() {
     }
     let demo = args.iter().any(|a| a == "--demo");
     let vault_arg = args.iter().position(|a| a == "--vault").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    // Screenshot mode, demo only: `--demo --open hosts:write --theme light --window 1280x800`.
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let open_at = flag("--open").filter(|_| demo);
+    let theme_arg = flag("--theme").filter(|_| demo);
+    let window_arg = flag("--window").filter(|_| demo).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))
+    });
 
     let paths = if demo {
         let dir = std::env::temp_dir().join(format!("wardlight-demo-{}", std::process::id()));
@@ -235,6 +243,11 @@ fn main() {
             }
         }
         demo::seed_ssh_dir(&paths.ssh);
+        if let Some(t) = &theme_arg {
+            let mut st = config::Settings::load(&paths.settings);
+            st.theme = if t == "light" { ThemePref::Light } else { ThemePref::Dark };
+            let _ = st.save(&paths.settings);
+        }
         paths
     } else if let Some(v) = vault_arg {
         let dir = v.parent().map(PathBuf::from).unwrap_or_default();
@@ -261,12 +274,31 @@ fn main() {
         };
         let _ = variant;
         let window = cx.open_window(options, |window, cx| {
-            let app = App::new(paths.clone(), demo);
+            let mut app = App::new(paths.clone(), demo);
+            if let Some(o) = &open_at {
+                let (section, extra) = o.split_once(':').unwrap_or((o.as_str(), ""));
+                app.open_at = state::Section::ALL.into_iter().find(|s| s.slug().replace(' ', "-") == section || s.name().eq_ignore_ascii_case(section));
+                app.auto_write = extra == "write";
+                app.auto_unlock(demo::PASSWORD);
+            }
             cx.new(|cx| Shell::new(app, window, cx))
         });
-        if let Err(e) = window {
-            eprintln!("wardlight: couldn't open a window: {e}");
-            cx.quit();
+        match window {
+            Err(e) => {
+                eprintln!("wardlight: couldn't open a window: {e}");
+                cx.quit();
+            }
+            // macOS may snap a new window into a remembered tile; screenshot
+            // mode sets its size again once that has happened.
+            Ok(handle) => {
+                if let Some(sz) = window_arg {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(Duration::from_millis(1200)).await;
+                        let _ = handle.update(cx, |_, window, _| window.resize(sz));
+                    })
+                    .detach();
+                }
+            }
         }
         cx.activate(true);
     });

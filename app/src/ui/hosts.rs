@@ -37,6 +37,15 @@ enum Act {
     GoKey(Uuid),
 }
 
+/// A path in the SSH folder as `~/.ssh/...` (the demo's scratch folder
+/// stands in for `~/.ssh`).
+fn shown(ssh_dir: &Path, p: &Path) -> String {
+    match p.strip_prefix(ssh_dir) {
+        Ok(rest) => format!("~/.ssh/{}", rest.display()),
+        Err(_) => tilde(p),
+    }
+}
+
 /// The config file Wardlight manages.
 fn config_path(o: &Open) -> std::path::PathBuf {
     o.ssh_dir.join("config")
@@ -149,7 +158,7 @@ pub fn start_import(app: &mut App, ui: &mut Ui) {
         })
         .collect();
     if found.is_empty() {
-        ui.toast(Toast::new("No hosts to import").description(format!("{} has no Host sections outside Wardlight's block.", tilde(&path))));
+        ui.toast(Toast::new("No hosts to import").description(format!("{} has no Host sections outside Wardlight's block.", shown(&o.ssh_dir, &path))));
         return;
     }
     o.hosts.import = Some(HostImport { found, path });
@@ -449,12 +458,13 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
 }
 
 fn import_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
+    let ssh_dir = o.ssh_dir.clone();
     let Some(f) = o.hosts.import.as_mut() else { return };
     let mut open = true;
     let n = f.found.iter().filter(|x| x.1).count();
     ui.dialog("host-import", &mut open)
         .title("Import from ~/.ssh/config")
-        .description(format!("Found {} in {}. The file isn't changed.", plural(f.found.len(), "host"), tilde(&f.path)))
+        .description(format!("Found {} in {}. The file isn't changed.", plural(f.found.len(), "host"), shown(&ssh_dir, &f.path)))
         .width(560.0)
         .show(|ui| {
             ui.column().fill_width().gap(12).show(|ui| {
@@ -554,13 +564,15 @@ fn diff_view(ui: &mut Ui, lines: &[diff::Line]) {
 }
 
 fn write_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
+    let ssh_dir = o.ssh_dir.clone();
+    let scratch = config::home().map(|h| h.join(".ssh")).as_deref() != Some(ssh_dir.as_path());
     let Some(f) = o.hosts.write.as_mut() else { return };
     let mut open = true;
-    let title = format!("Write to {}", tilde(&f.path));
+    let title = format!("Write to {}", shown(&ssh_dir, &f.path));
     let desc = format!(
         "Only the lines between the wardlight markers change. Your other {} stay as they are.",
         plural(f.other_lines, "line")
-    );
+    ) + if scratch { " (Demo: this is a scratch copy, not your real ~/.ssh/config.)" } else { "" };
     ui.dialog("host-write", &mut open).title(title).description(desc).width(760.0).show(|ui| {
         ui.column().fill_width().gap(12).show(|ui| {
             let (ok, core, bad, muted) = (ui.color(Token::Success), kit::core(ui), ui.color(Token::Danger), ui.color(Token::TextMuted));
@@ -597,7 +609,7 @@ fn write_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                 kit::note(ui, "triangle-alert", e.clone(), true);
             }
             ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
-                ui.checkbox(format!("Keep a copy at {}.wardlight.bak", tilde(&f.path)), &mut f.backup);
+                ui.checkbox(format!("Keep a copy at {}.wardlight.bak", shown(&ssh_dir, &f.path)), &mut f.backup);
                 ui.spacer();
                 if kit::key_chip(ui, "esc", "cancel", false) {
                     ui.close_layer();
@@ -627,6 +639,9 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
         }
         refresh(o, now, false);
         ui.request_repaint_after(2.0);
+        if std::mem::take(&mut o.hosts.auto_write) {
+            acts.push(Act::Write);
+        }
         let idx = visible(o);
         if o.hosts.selected.is_none_or(|s| o.vault.ssh_host(s).is_none()) && o.hosts.draft.as_ref().is_none_or(|d| !d.is_new) {
             o.hosts.selected = idx.first().map(|&i| o.vault.ssh_hosts[i].id);
@@ -866,9 +881,9 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
                 Ok(()) => {
                     let n = f.pending.total();
                     refresh(o, now, true);
-                    let mut desc = format!("{} written to {}", plural(n, "change"), tilde(&f.path));
+                    let mut desc = format!("{} written to {}", plural(n, "change"), shown(&o.ssh_dir, &f.path));
                     if f.backup {
-                        desc.push_str(&format!("; the old file is at {}.wardlight.bak", tilde(&f.path)));
+                        desc.push_str(&format!("; the old file is at {}.wardlight.bak", shown(&o.ssh_dir, &f.path)));
                     }
                     ui.toast(Toast::new("Config written").description(desc).success());
                 }
