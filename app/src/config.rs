@@ -86,6 +86,9 @@ pub struct Settings {
     pub theme: ThemePref,
     pub look: LookPref,
     pub accent: AccentPref,
+    /// See-through, blurred window background (sidebar, lists, title bar);
+    /// detail panels stay opaque.
+    pub translucent: bool,
     /// Minutes of inactivity before locking; 0 = never.
     pub auto_lock_min: u32,
     pub lock_on_sleep: bool,
@@ -95,6 +98,8 @@ pub struct Settings {
     pub key_hints: bool,
     /// The vault key is kept in the OS keychain.
     pub remember_device: bool,
+    /// Touch ID / Windows Hello / fprintd before the keychain key is used.
+    pub biometric: bool,
     pub backup: BackupSchedule,
     /// Ask GitHub for new releases (shortly after launch, then every 6 h).
     pub check_updates: bool,
@@ -106,11 +111,13 @@ impl Default for Settings {
             theme: ThemePref::System,
             look: LookPref::Native,
             accent: AccentPref::Ward,
+            translucent: false,
             auto_lock_min: 10,
             lock_on_sleep: true,
             clipboard_clear_s: 30,
             key_hints: true,
             remember_device: false,
+            biometric: false,
             backup: BackupSchedule::default(),
             check_updates: true,
         }

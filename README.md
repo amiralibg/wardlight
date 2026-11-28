@@ -51,7 +51,11 @@
 - **Careful with secrets**: copied passwords clear from the clipboard after
   30 seconds (only if they're still what Wardlight put there), the vault locks
   after 10 idle minutes and when the computer sleeps, and private keys never
-  touch the disk unless you export them.
+  touch the disk unless you export them. With "remember this device" on, you
+  can unlock with Touch ID, Windows Hello or your fingerprint reader (fprintd).
+- **Translucent window** (Settings → Appearance): the desktop shows through
+  the sidebar and lists, blurred, like a native Mac app. Acrylic on Windows,
+  compositor blur on Linux.
 
 <table>
   <tr>
@@ -140,6 +144,21 @@ On macOS, `wardlight` lives at
 LibreWolf, [`scripts/import-zen.sh`](scripts/import-zen.sh) walks you through
 the export (`about:logins` → ⋯ → Export passwords…) and runs the import.
 
+### SSH hosts from your shell history
+
+`wardlight import` also reads SSH config files: each `Host` becomes an SSH
+host, matched by alias like **SSH Hosts → import**. To bring in the servers
+you've been typing `ssh user@host` for:
+
+```sh
+python3 scripts/ssh-history-hosts.py > history-hosts.conf   # review it
+wardlight import history-hosts.conf
+```
+
+[`scripts/ssh-history-hosts.py`](scripts/ssh-history-hosts.py) reads zsh, bash
+and fish history (terminals like Ghostty keep none of their own) and keeps the
+users you connect as at least twice per host (`--min-uses`).
+
 ## Keyboard
 
 | Key | Action |
@@ -203,13 +222,14 @@ is in [`crates/vault`](crates/vault).
 - [x] Vault: create, unlock, auto-lock, lock on sleep, keychain "remember this device"
 - [x] Passwords and one-time codes
 - [x] SSH keys and SSH hosts, `~/.ssh/config` import and write
-- [x] `wardlight import` for browser and password-manager exports
+- [x] `wardlight import` for browser and password-manager exports, and SSH hosts from an SSH config or your shell history
 - [x] Updates from GitHub releases (in place on macOS)
 - [x] Backups: scheduled backups, encrypted and plain exports, import with review (merge or replace)
 - [x] Settings: theme, look, accent, auto-lock, clipboard time, remember this device, change the master password, backup schedule
 - [x] Password generator (⌘G) and the `⌘K` palette across passwords, hosts, keys and actions
 - [ ] Loading vault keys into `ssh-agent` (today, export a key so ssh can use it)
-- [ ] Browser autofill, Touch ID unlock, sync through a folder you choose
+- [x] Touch ID, Windows Hello and fingerprint unlock; translucent window
+- [ ] Browser autofill, sync through a folder you choose
 
 ## Build from source
 

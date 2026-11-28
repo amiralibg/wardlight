@@ -93,7 +93,7 @@ fn apply_theme(ui: &mut Ui, app: &mut App) {
     if ui.accent() != want {
         ui.set_accent(want);
     }
-    if app.settings.theme != app.applied_theme {
+    if app.settings.theme != app.applied_theme || app.settings.translucent != app.applied_translucent {
         app.theme_changed = true;
     }
     let hex = |c: Color| c.to_hex() & 0xFF_FFFF;

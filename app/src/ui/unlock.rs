@@ -118,8 +118,15 @@ fn hints(ui: &mut Ui, items: &[&str]) {
 }
 
 pub fn unlock(ui: &mut Ui, app: &mut App) {
-    let keychain = app.keychain_available();
+    // With fingerprint unlock on, the keychain key is only reachable through
+    // the sensor: no plain keychain button, even when the sensor is missing.
+    let keychain = app.keychain_available() && !app.biometric_gate();
+    let bio = app.biometric();
     let busy = matches!(app.ward, Ward::Deriving { .. } | Ward::Success { .. });
+    let waiting = matches!(&app.phase, Phase::Locked(f) if f.bio.is_some());
+    // Ask once by itself when the lock screen shows in a focused window.
+    let ask = bio.is_some() && !busy && ui.window_focused() && matches!(&app.phase, Phase::Locked(f) if !f.bio_asked);
+    let mut use_bio = false;
     let auto = app.settings.auto_lock_min;
     let mut submit = false;
     let mut use_keychain = false;
@@ -132,7 +139,12 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
                 kit::text(ui, "Wardlight is locked", TextRole::Heading2, None, fg);
                 kit::text(
                     ui,
-                    if app.demo { "Demo vault. The password is wardlight-demo." } else { "Enter your master password." },
+                    match bio {
+                        _ if app.demo => "Demo vault. The password is wardlight-demo.".to_owned(),
+                        Some(k) if waiting => format!("Waiting for {}… or enter your master password.", k.label()),
+                        Some(k) => format!("Use {} or enter your master password.", k.label()),
+                        None => "Enter your master password.".to_owned(),
+                    },
                     TextRole::Body,
                     None,
                     sub,
@@ -146,7 +158,11 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
                             submit = true;
                         }
                     });
-                    if keychain && ui.button("From keychain").icon("key-round").disabled(busy).clicked() {
+                    if let Some(k) = bio {
+                        if ui.button(k.label()).icon("fingerprint").loading(waiting).disabled(busy || waiting).clicked() {
+                            use_bio = true;
+                        }
+                    } else if keychain && ui.button("From keychain").icon("key-round").disabled(busy).clicked() {
                         use_keychain = true;
                     }
                 });
@@ -168,6 +184,8 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
     }
     if submit {
         app.start_unlock(now);
+    } else if use_bio || ask {
+        app.start_biometric();
     }
 }
 

@@ -288,7 +288,10 @@ pub enum WardCore {
 /// `lit` ticks (fractional) take `lit_color`; `on` 0..1 blends the shield
 /// and core from unlit gray to the accent and amber.
 pub fn ward(ui: &mut Ui, size: f32, lit: f32, lit_color: Color, on: f32, core_kind: WardCore) {
-    let off = ui.color(Token::Border);
+    // Border is translucent; the shield's stroke overlaps itself at its
+    // corners and closing joint, which would paint those spots twice.
+    // Flatten it onto the background first.
+    let off = ui.color(Token::Background).over(ui.color(Token::Border));
     let rim_c = off.mix(rim(ui), on);
     let core_c = off.mix(core(ui), on);
     let icon_c = off.mix(ui.color(Token::Accent), on);

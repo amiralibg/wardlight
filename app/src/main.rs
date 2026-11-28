@@ -7,6 +7,8 @@
 //! wardlight import passwords.csv                  # merge a browser export (see cli.rs)
 //! ```
 
+mod backdrop;
+mod biometric;
 mod cli;
 mod clip;
 mod config;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     App as GpuiApp, ExternalPaths, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
     ParentElement, Render, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, size,
+    WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, rgba, size,
 };
 use lumen_gpui::LumenView;
 use lumen_gpui::lumen_core::Mode;
@@ -87,8 +89,13 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
         ThemePref::Light => Some(Mode::Light),
         ThemePref::Dark => Some(Mode::Dark),
     };
+    let translucent = app.settings.translucent;
+    backdrop::apply(window, translucent, mode.map(|m| m == Mode::Dark));
     cx.new(|cx| {
         let view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default()));
+        // Translucent: lumen leaves its background clear and the shell paints
+        // a see-through one over the blurred desktop.
+        let view = if translucent { view.transparent() } else { view };
         match mode {
             Some(m) => view.mode(m),
             None => view,
@@ -99,6 +106,7 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
 impl Shell {
     fn new(app: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = app.activity.clone();
+        biometric::set_parent(window);
         let panel = build_panel(app, window, cx);
         let watch = Self::watch(&panel, window, cx);
         let timer = cx.spawn_in(window, async move |this, cx| {
@@ -165,6 +173,7 @@ impl Shell {
             p.update(cx, |app| {
                 app.theme_changed = false;
                 app.applied_theme = app.settings.theme;
+                app.applied_translucent = app.settings.translucent;
                 taken = Some(std::mem::replace(app, App::placeholder()));
             })
         });
@@ -232,8 +241,9 @@ impl Render for Shell {
             crumb: s.open().map(|o| o.section.slug().to_owned()).unwrap_or_default(),
             narrow: s.narrow,
             compact: window.viewport_size().width < px(1100.),
+            translucent: s.applied_translucent,
         };
-        let bg = s.chrome.bg;
+        let bg = if s.applied_translucent { rgba((s.chrome.bg << 8) | backdrop::alpha(s.chrome.dark)) } else { rgb(s.chrome.bg) };
         let (p1, p2) = (self.panel.clone(), self.panel.clone());
         let bar = titlebar::bar(
             self.variant,
@@ -252,7 +262,7 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .relative()
-            .bg(rgb(bg))
+            .bg(bg)
             // Any input counts as activity for auto-lock.
             .child(
                 canvas(
@@ -308,7 +318,7 @@ fn main() {
     }
     let demo = args.iter().any(|a| a == "--demo");
     let vault_arg = args.iter().position(|a| a == "--vault").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    // Screenshot mode, demo only: `--demo --open hosts:write --theme light --window 1280x800`.
+    // Screenshot mode, demo only: `--demo --open hosts:write --theme light --translucent --window 1280x800`.
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let open_at = flag("--open").filter(|_| demo);
     let theme_arg = flag("--theme").filter(|_| demo);
@@ -332,9 +342,13 @@ fn main() {
             }
         }
         demo::seed_ssh_dir(&paths.ssh);
-        if let Some(t) = &theme_arg {
+        let translucent = args.iter().any(|a| a == "--translucent");
+        if theme_arg.is_some() || translucent {
             let mut st = config::Settings::load(&paths.settings);
-            st.theme = if t == "light" { ThemePref::Light } else { ThemePref::Dark };
+            if let Some(t) = &theme_arg {
+                st.theme = if t == "light" { ThemePref::Light } else { ThemePref::Dark };
+            }
+            st.translucent |= translucent;
             let _ = st.save(&paths.settings);
         }
         paths
@@ -345,6 +359,7 @@ fn main() {
         Paths::platform()
     };
 
+    biometric::probe();
     let variant = Variant::detect();
     lumen_gpui::application().run(move |cx: &mut GpuiApp| {
         menus(cx);

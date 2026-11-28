@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use super::kit;
 use super::keys::tilde;
 use crate::config::{AccentPref, LookPref, ThemePref};
+use crate::biometric;
 use crate::keychain;
 use crate::state::{App, ChangeForm, PickFor, PickKind, PickRequest};
 use crate::update::{CURRENT, Status};
@@ -79,6 +80,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let mut remember: Option<bool> = None;
     let demo = app.demo;
     let backup_dir = app.backup_dir();
+    let sensor = biometric::kind();
     let kdf = app.open().map(|o| o.session.kdf());
     let update_line = match &app.updater.status {
         Status::Available(r) => format!("{} is available", r.version),
@@ -129,6 +131,16 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                         ui.row().pad(Sides { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }).show(|ui| kit::mono(ui, name, 11.0, muted));
                     });
                 }, |_| {});
+                kit::kv_row(ui, "translucency", |ui| {
+                    let hint = if cfg!(target_os = "linux") {
+                        "The desktop shows through the sidebar and lists. Needs a compositor; blur where it supports it."
+                    } else {
+                        "The desktop shows through the sidebar and lists, blurred. Detail panels stay solid."
+                    };
+                    label(ui, "Translucent window", Some(hint));
+                }, |ui| {
+                    ui.switch("", &mut s.translucent);
+                });
                 kit::kv_row(ui, "key hints", |ui| {
                     label(ui, "Show single-key shortcuts next to actions", Some("C copy, T code, R reveal…"));
                 }, |ui| {
@@ -166,6 +178,28 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                         remember = Some(on);
                     }
                 });
+                // Shown when the device has a sensor, or to turn it off if
+                // it was on and the sensor went away.
+                if let Some(kind) = sensor.or(s.biometric.then_some(biometric::Kind::Fingerprint)) {
+                    let gated = s.remember_device && !demo;
+                    kit::kv_row(ui, "fingerprint", |ui| {
+                        let hint = if demo {
+                            "Off for the demo vault."
+                        } else if !gated {
+                            "Turn on “this device” first: the key it unlocks is the one kept there."
+                        } else if sensor.is_none() {
+                            "No sensor right now. The lock screen asks for your master password instead."
+                        } else {
+                            "Replaces the keychain button on the lock screen. Your master password always works."
+                        };
+                        label(ui, &kind.unlock_phrase(), Some(hint));
+                    }, |ui| {
+                        let mut on = s.biometric && gated;
+                        if ui.switch("", &mut on).disabled(!gated).changed() {
+                            s.biometric = on;
+                        }
+                    });
+                }
                 kit::kv_row(ui, "master password", |ui| {
                     let text = kdf.map(|k| format!("argon2id · {} MiB · {} passes", k.m_cost_kib / 1024, k.t_cost)).unwrap_or_default();
                     kit::mono(ui, text, 12.5, muted);
@@ -253,6 +287,7 @@ fn set_remember(ui: &mut Ui, app: &mut App, on: bool) {
     } else {
         keychain::forget(&path);
         app.settings.remember_device = false;
+        app.settings.biometric = false;
     }
     app.save_settings();
 }

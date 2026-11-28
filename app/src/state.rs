@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::clip::Clip;
 use crate::config::{Paths, Settings, ThemePref};
+use crate::biometric;
 use crate::keychain;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,10 @@ pub struct UnlockForm {
     pub job: Option<UnlockJob>,
     /// Decrypted and waiting for the success animation to finish.
     pub ready: Option<(Vault, Session)>,
+    /// A fingerprint prompt is up.
+    pub bio: Option<mpsc::Receiver<biometric::Outcome>>,
+    /// The lock screen already asked for a fingerprint by itself once.
+    pub bio_asked: bool,
 }
 
 #[derive(Default)]
@@ -490,6 +495,8 @@ pub struct App {
     pub theme_changed: bool,
     /// Last applied theme preference (to notice changes).
     pub applied_theme: ThemePref,
+    /// The translucency the current view was built with (it needs a rebuild too).
+    pub applied_translucent: bool,
     /// Narrow window, set by the view each frame (the title bar reads it).
     pub narrow: bool,
     /// A file dialog the shell should open.
@@ -519,6 +526,7 @@ impl App {
         let phase = if file.exists() { Phase::Locked(UnlockForm::default()) } else { Phase::Onboarding(CreateForm::default()) };
         Self {
             applied_theme: settings.theme,
+            applied_translucent: settings.translucent,
             paths,
             file,
             settings,
@@ -615,12 +623,58 @@ impl App {
         self.settings.remember_device && !self.demo
     }
 
+    /// Fingerprint unlock is on: the keychain key is used only after the
+    /// system's check passes (never through the plain keychain button).
+    pub fn biometric_gate(&self) -> bool {
+        self.keychain_available() && self.settings.biometric
+    }
+
+    /// The sensor to offer on the lock screen, if the gate is on and the
+    /// device has one.
+    pub fn biometric(&self) -> Option<biometric::Kind> {
+        if self.biometric_gate() { biometric::kind() } else { None }
+    }
+
+    /// Puts up the system's fingerprint prompt on a worker thread.
+    pub fn start_biometric(&mut self) {
+        if self.biometric().is_none() {
+            return;
+        }
+        let Phase::Locked(form) = &mut self.phase else { return };
+        if form.bio.is_some() || form.job.is_some() || form.ready.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(biometric::verify());
+        });
+        form.bio = Some(rx);
+        form.bio_asked = true;
+        form.error = None;
+    }
+
     /// Polls background work; call every frame. Returns true while busy.
     pub fn poll(&mut self, now: f64) -> bool {
         let mut opened: Option<(Vault, Session)> = None;
         let mut created: Option<(Session, bool)> = None;
+        let mut bio_ok = false;
         let busy = match &mut self.phase {
             Phase::Locked(form) => {
+                if let Some(rx) = &form.bio {
+                    match rx.try_recv() {
+                        Ok(biometric::Outcome::Verified) => {
+                            form.bio = None;
+                            bio_ok = true;
+                        }
+                        Ok(biometric::Outcome::Cancelled) | Err(mpsc::TryRecvError::Disconnected) => form.bio = None,
+                        Ok(biometric::Outcome::Failed(msg)) => {
+                            form.bio = None;
+                            form.error = Some(msg);
+                            self.ward = Ward::Fail { since: now };
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                    }
+                }
                 if let Some(rx) = &form.job {
                     match rx.try_recv() {
                         Ok(Ok(done)) => {
@@ -648,7 +702,7 @@ impl App {
                 {
                     opened = form.ready.take();
                 }
-                form.job.is_some() || matches!(self.ward, Ward::Success { .. } | Ward::Fail { .. } | Ward::Deriving { .. })
+                form.job.is_some() || form.bio.is_some() || matches!(self.ward, Ward::Success { .. } | Ward::Fail { .. } | Ward::Deriving { .. })
             }
             Phase::Onboarding(form) => {
                 if let Some(rx) = &form.job {
@@ -669,6 +723,12 @@ impl App {
             }
             Phase::Open(_) => false,
         };
+        if bio_ok
+            && !self.unlock_with_keychain(now)
+            && let Phase::Locked(form) = &mut self.phase
+        {
+            form.error = Some("The keychain entry is missing or out of date. Use your master password.".into());
+        }
         if let Some((vault, session)) = opened {
             self.enter(vault, session, now);
         }

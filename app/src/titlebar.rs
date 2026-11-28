@@ -58,6 +58,8 @@ pub struct BarState {
     pub narrow: bool,
     /// Medium-width window: no breadcrumb, shorter search trigger.
     pub compact: bool,
+    /// The shell paints a see-through background; the bar adds none of its own.
+    pub translucent: bool,
 }
 
 fn c(hex: u32) -> Rgba {
@@ -327,7 +329,7 @@ pub fn bar(
         .w_full()
         .pl(left_pad)
         .relative()
-        .bg(c(st.chrome.bg))
+        .when(!st.translucent, |d| d.bg(c(st.chrome.bg)))
         .when(variant == Variant::Linux && csd && floating, |d| d.rounded_t(px(10.)))
         .child(brand(st))
         .child(div().flex_1())
