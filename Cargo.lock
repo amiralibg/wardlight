@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "arboard",
  "block2",
@@ -7212,7 +7212,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-brand"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "icns",
  "ico",
@@ -7221,7 +7221,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-ssh"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "rand 0.8.8",
  "ssh-key",
@@ -7233,7 +7233,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-vault"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2",
  "chacha20poly1305",

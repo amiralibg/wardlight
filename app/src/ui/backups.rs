@@ -116,7 +116,7 @@ fn refresh_timeline(o: &mut Open, dir: &Path, now: f64) {
     o.backups.timeline_read_at = Some(now);
 }
 
-/// A dashed, rounded-free drop target. Returns true when clicked.
+/// A rounded dashed drop target. Returns true when clicked.
 fn drop_zone(ui: &mut Ui) -> bool {
     let id = ui.make_id("backup-drop");
     let ix = ui.interact(id, Sense::CLICK, false);
@@ -130,21 +130,41 @@ fn drop_zone(ui: &mut Ui) -> bool {
         CursorIcon::Pointer,
         false,
         Some(Box::new(move |cx, r| {
-            cx.painter.rect(r, fill);
-            let (dash, gap, w) = (6.0, 4.0, 1.5);
-            let mut x = r.min.x;
-            while x < r.max.x {
-                let x1 = (x + dash).min(r.max.x);
+            let rad = 10.0;
+            cx.painter.rrect(r, Corners::all(rad), fill, 0.0, Color::TRANSPARENT);
+            let (dash, gap, w) = (6.0, 4.0, 1.25);
+            let mut x = r.min.x + rad;
+            let x_end = r.max.x - rad;
+            while x < x_end {
+                let x1 = (x + dash).min(x_end);
                 cx.painter.rect(Rect { min: vec2(x, r.min.y), max: vec2(x1, r.min.y + w) }, line);
                 cx.painter.rect(Rect { min: vec2(x, r.max.y - w), max: vec2(x1, r.max.y) }, line);
                 x += dash + gap;
             }
-            let mut y = r.min.y;
-            while y < r.max.y {
-                let y1 = (y + dash).min(r.max.y);
+            let mut y = r.min.y + rad;
+            let y_end = r.max.y - rad;
+            while y < y_end {
+                let y1 = (y + dash).min(y_end);
                 cx.painter.rect(Rect { min: vec2(r.min.x, y), max: vec2(r.min.x + w, y1) }, line);
                 cx.painter.rect(Rect { min: vec2(r.max.x - w, y), max: vec2(r.max.x, y1) }, line);
                 y += dash + gap;
+            }
+            // Subtle rounded corner arcs joining the dashed edges.
+            let corners = [
+                (vec2(r.min.x + rad, r.min.y + rad), std::f32::consts::PI, 1.5 * std::f32::consts::PI),
+                (vec2(r.max.x - rad, r.min.y + rad), 1.5 * std::f32::consts::PI, std::f32::consts::TAU),
+                (vec2(r.max.x - rad, r.max.y - rad), 0.0, std::f32::consts::FRAC_PI_2),
+                (vec2(r.min.x + rad, r.max.y - rad), std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+            ];
+            let inset = rad - w * 0.5;
+            for (c, a0, a1) in corners {
+                let pts: Vec<_> = (0..=6)
+                    .map(|i| {
+                        let a = a0 + (a1 - a0) * (i as f32 / 6.0);
+                        c + vec2(a.cos() * inset, a.sin() * inset)
+                    })
+                    .collect();
+                cx.painter.polyline(&pts, w, line);
             }
         })),
     );
@@ -196,21 +216,32 @@ fn left(ui: &mut Ui, o: &mut Open, app_settings: &crate::config::BackupSchedule,
                     h => format!("Backup every {h} h"),
                 };
                 kit::text(ui, every, TextRole::BodyStrong, None, fg);
-                let muted = ui.color(Token::TextMuted);
-                ui.row().gap(6).align(Align::Center).show(|ui| {
-                    kit::mono(ui, format!("{} · keep {}", tilde(dir), app_settings.keep), 11.0, muted);
-                });
+                let dir_id = ui.make_id("backup-dir-inline");
+                let dir_ix = ui.interact(dir_id, Sense::CLICK, false);
+                let hover = ui.fade(dir_id, 0, dir_ix.hovered, 0.08, 0.16, Ease::Out);
+                let muted = ui.color(Token::TextMuted).mix(ui.color(Token::Accent), hover);
+                ui.begin(
+                    Style { dir: Dir::Row, width: Size::FILL, gap: 4.0, align: Align::Center, ..Style::default() },
+                    Some(dir_id),
+                    Sense::CLICK,
+                    CursorIcon::Pointer,
+                    false,
+                    None,
+                );
+                let mut st = ui.text_style(TextRole::Mono);
+                st.size = 11.0;
+                st.line_height = 15.0;
+                ui.text_leaf(format!("{} · keep {}", tilde(dir), app_settings.keep), st, muted, false, true, Style { width: Size::FILL, ..Style::default() });
+                ui.end();
+                if dir_ix.clicked {
+                    acts.push(Act::ChooseDir);
+                }
             });
             let mut on = app_settings.enabled;
             if ui.switch("", &mut on).changed() {
                 acts.push(Act::ToggleSchedule);
             }
             ui.end();
-            ui.row().gap(6).show(|ui| {
-                if kit::key_chip(ui, "", "change folder…", false) {
-                    acts.push(Act::ChooseDir);
-                }
-            });
             if let Some(e) = &o.backups.auto_error {
                 kit::note(ui, "triangle-alert", format!("The last scheduled backup failed: {e}"), true);
             }
@@ -289,7 +320,7 @@ fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Ve
     let kh = |s: &'static str| if hints { s } else { "" };
     kit::panel(ui, |ui| {
         ui.scroll("backup-overview").show(|ui| {
-            ui.column().fill_width().pad(Sides { left: 40.0, right: 40.0, top: 28.0, bottom: 28.0 }).show(|ui| {
+            kit::panel_column(ui, 780.0, Sides { left: 40.0, right: 40.0, top: 28.0, bottom: 28.0 }, |ui| {
                 ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 20.0 }).show(|ui| {
                     // "Backup written": the ring fills green once, then settles.
                     let t = written_at.map(|w| (ui.time() - w) as f32).filter(|t| *t < 1.8);
@@ -351,15 +382,39 @@ fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Ve
 }
 
 fn steps(ui: &mut Ui, current: usize, labels: &[&str]) {
-    let (acc, muted, fg, ok) = (ui.color(Token::Accent), ui.color(Token::TextMuted), ui.color(Token::Foreground), ui.color(Token::Success));
+    let (acc, acc_fg, muted, fg, ok, border) = (
+        ui.color(Token::Accent),
+        ui.color(Token::AccentForeground),
+        ui.color(Token::TextMuted),
+        ui.color(Token::Foreground),
+        ui.color(Token::Success),
+        ui.color(Token::Border),
+    );
     ui.row().fill_width().justify(Justify::Center).gap(10).align(Align::Center).show(|ui| {
         for (i, l) in labels.iter().enumerate() {
             if i > 0 {
-                let c = ui.color(Token::Border);
-                ui.leaf(Style::default(), vec2(28.0, 1.0), None, Sense::NONE, CursorIcon::Default, Some(Box::new(move |cx, r| cx.painter.rect(r, c))));
+                ui.leaf(Style::default(), vec2(28.0, 1.0), None, Sense::NONE, CursorIcon::Default, Some(Box::new(move |cx, r| cx.painter.rect(r, border))));
             }
-            let (mark, color) = if i < current { ("✓".to_owned(), ok) } else { ((i + 1).to_string(), if i == current { acc } else { muted }) };
-            kit::mono(ui, mark, 11.5, color);
+            let (mark, badge_bg, badge_stroke, mark_fg) = if i < current {
+                ("✓".to_owned(), ok.with_alpha(0.16), Color::TRANSPARENT, ok)
+            } else if i == current {
+                ((i + 1).to_string(), acc, Color::TRANSPARENT, acc_fg)
+            } else {
+                ((i + 1).to_string(), Color::TRANSPARENT, border, muted)
+            };
+            ui.begin(
+                Style { width: Size::Fixed(20.0), height: Size::Fixed(20.0), align: Align::Center, justify: Justify::Center, ..Style::default() },
+                None,
+                Sense::NONE,
+                CursorIcon::Default,
+                false,
+                Some(Box::new(move |cx, r| {
+                    let sw = if badge_stroke.a > 0.0 { 1.0 } else { 0.0 };
+                    cx.painter.circle(r.center(), 9.5, badge_bg, sw, badge_stroke);
+                })),
+            );
+            kit::mono(ui, mark, 10.5, mark_fg);
+            ui.end();
             kit::mono(ui, *l, 11.5, if i == current { fg } else { muted });
         }
     });
@@ -405,7 +460,8 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
     };
     kit::panel(ui, |ui| {
         ui.scroll("backup-import").show(|ui| {
-            ui.column().fill_width().pad(Sides { left: 40.0, right: 40.0, top: 14.0, bottom: 28.0 }).gap(4).show(|ui| {
+            kit::panel_column(ui, 780.0, Sides { left: 40.0, right: 40.0, top: 14.0, bottom: 28.0 }, |ui| {
+                ui.column().fill_width().gap(4).show(|ui| {
                 steps(ui, current, labels);
                 ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 18.0, bottom: 18.0 }).show(|ui| {
                     kit::ring_glyph(ui, "", Some("file"), 62.0, 1.0);
@@ -515,7 +571,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                         ui.row().fill_width().gap(12).align(Align::Center).pad(Sides { left: 0.0, right: 0.0, top: 16.0, bottom: 6.0 }).show(|ui| {
                             if source == ImportSource::Wardlight {
                                 let mut mode = u8::from(*replace);
-                                if ui.segmented(&mut mode, &[(0, "Merge · newest wins"), (1, "Replace vault")]).changed() {
+                                if kit::segmented(ui, &mut mode, &[(0, "Merge · newest wins"), (1, "Replace vault")]) {
                                     *replace = mode == 1;
                                 }
                             }
@@ -549,6 +605,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                         });
                     }
                 }
+                });
             });
         });
     });
@@ -566,13 +623,14 @@ fn conflicts(ui: &mut Ui, plan: &merge::MergePlan, vault: &Vault) {
             Some(Box::new(move |cx, r| cx.painter.rect(Rect { min: vec2(r.min.x, r.max.y - 1.0), max: r.max }, line))),
         );
         for (i, (text, color, mono)) in cells.into_iter().enumerate() {
-            let w = [Size::FILL, Size::Fixed(90.0), Size::Fixed(110.0), Size::Fixed(110.0), Size::Fixed(80.0)][i];
+            let w = [Size::FILL, Size::Fixed(74.0), Size::Fixed(98.0), Size::Fixed(98.0), Size::Fixed(74.0)][i];
+            let min = if i == 0 { vec2(110.0, 0.0) } else { vec2(0.0, 0.0) };
             let mut st = ui.text_style(if mono { TextRole::Mono } else { TextRole::Body });
             if mono {
                 st.size = 11.5;
                 st.line_height = 16.0;
             }
-            ui.text_leaf(text, st, color, false, true, Style { width: w, ..Style::default() });
+            ui.text_leaf(text, st, color, false, true, Style { width: w, min, ..Style::default() });
         }
         ui.end();
     };
@@ -608,7 +666,7 @@ fn export_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
         .dismissible(!busy)
         .show(|ui| {
             ui.column().fill_width().gap(12).show(|ui| {
-                ui.segmented(&mut f.kind, &[(0, "Encrypted"), (1, "Own password"), (2, "Plain JSON"), (3, "Plain CSV")]);
+                kit::segmented(ui, &mut f.kind, &[(0, "Encrypted"), (1, "Own password"), (2, "Plain JSON"), (3, "Plain CSV")]);
                 let sec = ui.color(Token::TextSecondary);
                 match f.kind {
                     0 => kit::para(ui, "A .wardlight file that opens with your master password. Scheduled backups are the same kind of file.", sec),

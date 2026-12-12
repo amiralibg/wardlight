@@ -77,11 +77,14 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let mut change = false;
     let mut choose_dir = false;
     let mut check_now = false;
+    let mut open_update = false;
     let mut remember: Option<bool> = None;
     let demo = app.demo;
+    let narrow = app.narrow;
     let backup_dir = app.backup_dir();
     let sensor = biometric::kind();
     let kdf = app.open().map(|o| o.session.kdf());
+    let update_available = matches!(app.updater.status, Status::Available(_));
     let update_line = match &app.updater.status {
         Status::Available(r) => format!("{} is available", r.version),
         Status::UpToDate => "up to date".to_owned(),
@@ -90,19 +93,21 @@ pub fn view(ui: &mut Ui, app: &mut App) {
         _ => String::new(),
     };
     let s = &mut app.settings;
+    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 28.0, bottom: 30.0 };
     kit::panel(ui, |ui| {
         ui.scroll("settings").show(|ui| {
-            ui.column().fill_width().pad(Sides { left: 40.0, right: 40.0, top: 28.0, bottom: 30.0 }).show(|ui| {
+            kit::panel_column(ui, 760.0, pad, |ui| {
                 let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
                 kit::text(ui, "Settings", TextRole::Heading1, None, fg);
                 kit::mono(ui, "stored next to the vault, readable before unlock · nothing secret here", 12.0, muted);
 
                 section(ui, "appearance");
                 kit::kv_row(ui, "theme", |ui| {
-                    ui.segmented(&mut s.theme, &[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")]);
+                    kit::segmented(ui, &mut s.theme, &[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")]);
                 }, |_| {});
                 kit::kv_row(ui, "look", |ui| {
-                    ui.segmented(
+                    kit::segmented(
+                        ui,
                         &mut s.look,
                         &[(LookPref::Native, "Native"), (LookPref::Lumen, "Lumen"), (LookPref::Mac, "macOS"), (LookPref::Windows, "Windows"), (LookPref::Gnome, "GNOME")],
                     );
@@ -149,13 +154,13 @@ pub fn view(ui: &mut Ui, app: &mut App) {
 
                 section(ui, "security");
                 kit::kv_row(ui, "auto-lock", |ui| {
-                    ui.segmented(&mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "never")]);
+                    kit::segmented(ui, &mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "never")]);
                 }, |_| {});
                 kit::kv_row(ui, "on sleep", |ui| label(ui, "Lock when the computer sleeps", None), |ui| {
                     ui.switch("", &mut s.lock_on_sleep);
                 });
                 kit::kv_row(ui, "clipboard", |ui| {
-                    ui.segmented(&mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "never")]);
+                    kit::segmented(ui, &mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "never")]);
                     let muted = ui.color(Token::TextMuted);
                     kit::mono(ui, "cleared only if it still holds what Wardlight copied", 11.5, muted);
                 }, |_| {});
@@ -212,7 +217,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                 section(ui, "backups");
                 kit::kv_row(ui, "schedule", |ui| {
                     let mut mode: u8 = if !s.backup.enabled { 0 } else if s.backup.every_hours >= 168 { 2 } else { 1 };
-                    if ui.segmented(&mut mode, &[(0, "off"), (1, "daily"), (2, "weekly")]).changed() {
+                    if kit::segmented(ui, &mut mode, &[(0, "off"), (1, "daily"), (2, "weekly")]) {
                         s.backup.enabled = mode > 0;
                         s.backup.every_hours = if mode == 2 { 168 } else { 24 };
                     }
@@ -223,7 +228,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                     }
                 });
                 kit::kv_row(ui, "keep", |ui| {
-                    ui.segmented(&mut s.backup.keep, &[(5, "5"), (10, "10"), (30, "30")]);
+                    kit::segmented(ui, &mut s.backup.keep, &[(5, "5"), (10, "10"), (30, "30")]);
                 }, |_| {});
 
                 section(ui, "updates");
@@ -231,11 +236,15 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                     ui.row().gap(10).align(Align::Center).show(|ui| {
                         kit::mono(ui, format!("Wardlight {CURRENT}"), 13.0, fg);
                         if !update_line.is_empty() {
-                            kit::mono(ui, update_line.clone(), 11.5, muted);
+                            kit::mono(ui, update_line.clone(), 11.5, if update_available { kit::core(ui) } else { muted });
                         }
                     });
                 }, |ui| {
-                    if kit::key_chip(ui, "", "check now", false) {
+                    if update_available {
+                        if kit::key_chip(ui, "", "install…", true) {
+                            open_update = true;
+                        }
+                    } else if kit::key_chip(ui, "", "check now", false) {
                         check_now = true;
                     }
                 });
@@ -257,7 +266,9 @@ pub fn view(ui: &mut Ui, app: &mut App) {
         let dir = app.backup_dir();
         app.pick = Some(PickRequest::new(PickFor::BackupDir, PickKind::Folder, "Folder for scheduled backups").dir(dir.parent().map(|p| p.to_path_buf())));
     }
-    if check_now {
+    if open_update {
+        app.updater.dialog = true;
+    } else if check_now {
         app.updater.check_now();
     }
     if change && let Some(o) = app.open_mut() {

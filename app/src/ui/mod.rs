@@ -41,7 +41,7 @@ impl Fit {
 }
 
 /// The base look with Wardlight's near-black dark canvas and cool light one.
-pub fn ward_look(pref: LookPref) -> Look {
+pub fn ward_look(pref: LookPref, translucent: bool) -> Look {
     let mut look = match pref {
         LookPref::Native => Look::native(),
         LookPref::Lumen => Look::lumen(),
@@ -50,12 +50,16 @@ pub fn ward_look(pref: LookPref) -> Look {
         LookPref::Gnome => Look::gnome(),
     };
     // The Mac and Windows looks size controls for dense toolbars (24 pt
-    // fields); Wardlight's forms want roomier ones on every platform.
+    // fields); Wardlight's forms want roomier ones, without making segmented
+    // controls and selects feel bloated.
     let c = &mut look.control;
-    for (i, min) in [30.0_f32, 36.0, 42.0].into_iter().enumerate() {
+    for (i, min) in [26.0_f32, 32.0, 40.0].into_iter().enumerate() {
         c.height[i] = c.height[i].max(min);
-        c.pad_x[i] = c.pad_x[i].max([10.0, 12.0, 16.0][i]);
-        c.radius[i] = c.radius[i].max([7.0, 8.0, 10.0][i]);
+        c.pad_x[i] = c.pad_x[i].max([9.0, 12.0, 16.0][i]);
+        c.radius[i] = c.radius[i].max([6.0, 8.0, 10.0][i]);
+    }
+    if translucent {
+        look.input.filled = 1.0;
     }
     let d = look.neutrals_mut(Mode::Dark);
     d.background = Color::hex(0x030304);
@@ -63,14 +67,19 @@ pub fn ward_look(pref: LookPref) -> Look {
     d.surface_raised = Color::hex(0x131317);
     d.surface_muted = Color::hex(0x0F0F12);
     d.track = Color::hex(0x1A1A1F);
+    d.control = if translucent { Color::rgba(1.0, 1.0, 1.0, 0.055) } else { Color::hex(0x131317) };
+    d.control_border = Color::rgba(1.0, 1.0, 1.0, 0.12);
     d.border_subtle = Color::rgba(1.0, 1.0, 1.0, 0.07);
     d.border = Color::rgba(1.0, 1.0, 1.0, 0.12);
+    d.border_strong = Color::rgba(1.0, 1.0, 1.0, 0.20);
     d.text_secondary = Color::hex(0x959BAD);
     d.text_muted = Color::hex(0x80869B);
     let l = look.neutrals_mut(Mode::Light);
     l.background = Color::hex(0xECEEF3);
     l.surface = Color::hex(0xFFFFFF);
     l.surface_muted = Color::hex(0xF6F7FA);
+    l.control = if translucent { Color::rgba(0.0, 0.0, 0.0, 0.045) } else { Color::hex(0xFFFFFF) };
+    l.control_border = Color::rgba(0.0, 0.0, 0.0, 0.14);
     l.text_secondary = Color::hex(0x5B6072);
     l.text_muted = Color::hex(0x666B7C);
     look
@@ -88,7 +97,7 @@ fn accent(pref: AccentPref, mode: Mode) -> Accent {
 }
 
 fn apply_theme(ui: &mut Ui, app: &mut App) {
-    ui.set_look(ward_look(app.settings.look));
+    ui.set_look(ward_look(app.settings.look, app.applied_translucent));
     let want = accent(app.settings.accent, ui.mode());
     if ui.accent() != want {
         ui.set_accent(want);
@@ -189,9 +198,22 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
                 Section::Settings => settings::view(ui, app),
             }
         });
-        shell::status_bar(ui, app);
+        shell::narrow_nav(ui, app, fit);
+        shell::status_bar(ui, app, fit);
     });
     palette::view(ui, app, run_command);
+}
+
+/// Triggers "New item" for the active section (menu bar or ⌘N).
+pub fn trigger_new(app: &mut App) {
+    if !app.is_open() {
+        return;
+    }
+    match app.open().map(|o| o.section) {
+        Some(Section::SshKeys) => run_command(app, "new-key", 0.0),
+        Some(Section::SshHosts) => run_command(app, "new-host", 0.0),
+        _ => run_command(app, "new-entry", 0.0),
+    }
 }
 
 fn run_command(app: &mut App, cmd: &str, now: f64) {

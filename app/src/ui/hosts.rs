@@ -26,6 +26,7 @@ enum Act {
     Edit,
     Save,
     Cancel,
+    ForceCancel,
     AskDelete,
     Delete,
     CopyCommand,
@@ -35,6 +36,8 @@ enum Act {
     Write,
     ConfirmWrite,
     GoKey(Uuid),
+    Tag(String),
+    ClearFilter,
 }
 
 /// A path in the SSH folder as `~/.ssh/...` (the demo's scratch folder
@@ -128,15 +131,21 @@ pub fn new_host(app: &mut App) {
 }
 
 fn draft_of(h: &SshHost, is_new: bool) -> HostDraft {
-    HostDraft {
-        host: h.clone(),
-        is_new,
-        port: if h.port == 0 { "22".into() } else { h.port.to_string() },
-        identity: h.identity_file.clone().unwrap_or_default(),
-        options: h.options.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join("\n"),
-        error: None,
-        focus: 2,
-    }
+    let port = if h.port == 0 { "22".into() } else { h.port.to_string() };
+    let identity = h.identity_file.clone().unwrap_or_default();
+    let options = h.options.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join("\n");
+    let snapshot = (
+        h.alias.clone(),
+        h.hostname.clone(),
+        port.clone(),
+        h.user.clone(),
+        h.key_id,
+        identity.clone(),
+        h.jump_host.clone(),
+        options.clone(),
+        h.tags.clone(),
+    );
+    HostDraft { host: h.clone(), is_new, port, identity, options, error: None, focus: 2, snapshot }
 }
 
 pub fn start_import(app: &mut App, ui: &mut Ui) {
@@ -173,11 +182,15 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
     };
     let total = o.vault.ssh_hosts.len();
     let pending = o.hosts.pending.clone();
+    let has_tag = o.hosts.tag.is_some();
     col.show(|ui| {
         ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
             let fg = ui.color(Token::Foreground);
             let title = o.hosts.tag.as_ref().map(|t| format!("#{t}")).unwrap_or_else(|| "SSH Hosts".into());
             kit::text(ui, title, TextRole::Heading2, None, fg);
+            if has_tag && kit::ghost_chip(ui, "×", "all") {
+                acts.push(Act::ClearFilter);
+            }
             ui.spacer();
             if kit::key_chip(ui, if hints { "I" } else { "" }, "import", false) {
                 acts.push(Act::Import);
@@ -186,8 +199,15 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
                 acts.push(Act::New);
             }
         });
+        let results = (!o.hosts.query.is_empty()).then_some(idx.len());
         ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
-            ui.search_field(&mut o.hosts.query).placeholder(format!("filter {total} hosts")).cmd_key('f').fill_width().id("hosts-search");
+            ui.search_field(&mut o.hosts.query)
+                .placeholder(format!("filter {total} hosts"))
+                .shortcut(kit::cmd("F"))
+                .results(results)
+                .cmd_key('f')
+                .fill_width()
+                .id("hosts-search");
         });
         let now = ui.time();
         if let Some(since) = o.lights.update(2, o.vault.ssh_hosts.is_empty(), now) {
@@ -197,14 +217,47 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
             return;
         }
         if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(20.0, 28.0)).show(|ui| {
                 if total == 0 {
-                    kit::empty(ui, 132.0, kit::WardCore::Icon("server"), "No SSH hosts yet", "Add one with ⌘N, or press I to import the hosts already in ~/.ssh/config.");
+                    kit::empty_actions(
+                        ui,
+                        132.0,
+                        kit::WardCore::Icon("server"),
+                        "No SSH hosts yet",
+                        "Add a host, or import the Host blocks already in ~/.ssh/config.",
+                        |ui| {
+                            if kit::key_chip(ui, &kit::cmd("N"), "new", true) {
+                                acts.push(Act::New);
+                            }
+                            if kit::key_chip(ui, if hints { "I" } else { "" }, "import ~/.ssh/config", false) {
+                                acts.push(Act::Import);
+                            }
+                        },
+                    );
                 } else {
-                    kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Search looks at aliases, hostnames, users and tags.");
+                    kit::empty_actions(
+                        ui,
+                        92.0,
+                        kit::WardCore::Icon("search"),
+                        "Nothing matches",
+                        "Search looks at aliases, hostnames, users and tags.",
+                        |ui| {
+                            if kit::key_chip(ui, "", "clear filters", false) {
+                                acts.push(Act::ClearFilter);
+                            }
+                        },
+                    );
                 }
             });
             return;
+        }
+        if o.hosts.scroll_to_selected {
+            o.hosts.scroll_to_selected = false;
+            if let Some(sel) = o.hosts.selected
+                && let Some(pos) = idx.iter().position(|&i| o.vault.ssh_hosts[i].id == sel)
+            {
+                kit::scroll_into_view(ui, "hosts-list", ("host", sel), pos, 54.0);
+            }
         }
         let (ok, core) = (ui.color(Token::Success), kit::core(ui));
         ui.scroll("hosts-list").show(|ui| {
@@ -228,10 +281,27 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
         });
         let c = ui.color(Token::TextMuted);
         let n = pending.total();
-        ui.row().pad(Sides::xy(8.0, 4.0)).show(|ui| {
+        ui.row().pad(Sides::xy(8.0, 4.0)).align(Align::Center).show(|ui| {
             if n > 0 {
+                let id = ui.make_id("hosts-pending-bar");
+                let ix = ui.interact(id, Sense::CLICK, false);
                 let core = kit::core(ui);
+                let fill = core.with_alpha(if ix.hovered { 0.16 } else { 0.08 });
+                ui.begin(
+                    Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(8.0, 4.0), align: Align::Center, ..Style::default() },
+                    Some(id),
+                    Sense::CLICK,
+                    CursorIcon::Pointer,
+                    false,
+                    Some(Box::new(move |cx, r| {
+                        cx.painter.rrect(r, lumen_gpui::lumen_core::math::Corners::all(6.0), fill, 0.0, lumen_gpui::lumen_core::Color::TRANSPARENT);
+                    })),
+                );
                 kit::mono(ui, format!("{} not in ssh config · W write", plural(n, "change")), 11.0, core);
+                ui.end();
+                if ix.clicked {
+                    acts.push(Act::Write);
+                }
             } else if hints {
                 kit::mono(ui, "↑↓ move · ↵ terminal · C copy · E edit", 11.0, c);
             }
@@ -246,8 +316,22 @@ fn plural(n: usize, one: &str) -> String {
 fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(h) = o.hosts.selected.and_then(|id| o.vault.ssh_host(id)) else {
         kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
-                kit::empty(ui, 92.0, kit::WardCore::Icon("server"), "Nothing selected", "Pick a host from the list.");
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(32.0, 32.0)).show(|ui| {
+                if o.vault.ssh_hosts.is_empty() {
+                    let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
+                    ui.column().width(360.0).align(Align::Center).gap(10).show(|ui| {
+                        kit::centered(ui, "Keep ~/.ssh/config tidy", TextRole::Heading2, fg, 340.0);
+                        kit::centered(
+                            ui,
+                            "Store aliases, jump hosts and keys in the vault, then preview a diff before writing Wardlight's managed block.",
+                            TextRole::Body,
+                            sec,
+                            340.0,
+                        );
+                    });
+                } else {
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("server"), "Nothing selected", "Pick a host from the list.");
+                }
             });
         });
         return;
@@ -257,10 +341,11 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let cmd = launch::command_line(&command(o, h));
     let key = h.key_id.and_then(|id| o.vault.ssh_key(id));
     let key_on_disk = identity_for(&o.ssh_dir, &o.vault, h);
+    let copied = o.hosts.copied;
+    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 14.0, bottom: 28.0 };
     kit::panel(ui, |ui| {
         ui.scroll("host-detail").show(|ui| {
-            let side = if narrow { 16.0 } else { 40.0 };
-            ui.column().fill_width().pad(Sides { left: side, right: side, top: 14.0, bottom: 28.0 }).show(|ui| {
+            kit::panel_column(ui, 780.0, pad, |ui| {
                 ui.row().fill_width().gap(6).align(Align::Center).show(|ui| {
                     if narrow && ui.button("SSH Hosts").ghost().small().icon("chevron-left").clicked() {
                         acts.push(Act::Back);
@@ -328,7 +413,9 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
                         |ui| {
                             ui.row().gap(6).wrap().show(|ui| {
                                 for t in &h.tags {
-                                    kit::key_chip(ui, "", &format!("#{t}"), false);
+                                    if kit::key_chip(ui, "", &format!("#{t}"), false) {
+                                        acts.push(Act::Tag(t.clone()));
+                                    }
                                 }
                             });
                         },
@@ -341,6 +428,7 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
                     |ui| kit::code_block(ui, cmd.clone()),
                     |_| {},
                 );
+                let c_cmd = kit::is_copied(ui, copied, "cmd");
                 kit::kv_row(
                     ui,
                     "actions",
@@ -349,7 +437,7 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
                             if kit::key_chip(ui, kh("↵"), "open in terminal", true) {
                                 acts.push(Act::Terminal);
                             }
-                            if kit::key_chip(ui, kh("C"), "copy command", false) {
+                            if kit::key_chip_copied(ui, kh("C"), "copy command", false, c_cmd) {
                                 acts.push(Act::CopyCommand);
                             }
                             if kit::key_chip(ui, kh("W"), "write config", false) {
@@ -373,68 +461,72 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
     kit::panel(ui, |ui| {
         ui.scroll("host-edit").show(|ui| {
             let side = if narrow { 16.0 } else { 40.0 };
-            ui.column().fill_width().gap(14).pad(Sides { left: side, right: side, top: 18.0, bottom: 28.0 }).show(|ui| {
-                ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
-                    let fg = ui.color(Token::Foreground);
-                    kit::text(ui, if d.is_new { "New host" } else { "Edit host" }, TextRole::Heading2, None, fg);
-                    ui.spacer();
-                    if !d.is_new && kit::key_chip(ui, "", "delete", false) {
-                        acts.push(Act::AskDelete);
-                    }
-                    if kit::key_chip(ui, "esc", "cancel", false) {
-                        acts.push(Act::Cancel);
-                    }
-                    if kit::key_chip(ui, &kit::cmd("↵"), "save", true) {
-                        acts.push(Act::Save);
-                    }
-                });
-                let r = ui
-                    .text_input(&mut d.host.alias)
-                    .label("Alias")
-                    .placeholder("prod-api")
-                    .helper("What you type after ssh. No spaces.")
-                    .error(d.error.clone())
-                    .mono()
-                    .fill_width()
-                    .id("host-alias")
-                    .show();
-                if d.focus > 0 {
-                    ui.request_focus(r.id);
-                    d.focus -= 1;
-                    ui.request_repaint_after(0.0);
-                }
-                ui.row().fill_width().gap(12).show(|ui| {
-                    ui.column().fill_width().show(|ui| {
-                        ui.text_input(&mut d.host.hostname).label("Hostname").placeholder("10.20.0.14").mono().fill_width().id("host-hostname");
+            let pad = Sides { left: side, right: side, top: 18.0, bottom: 28.0 };
+            kit::panel_column(ui, 760.0, pad, |ui| {
+                ui.column().fill_width().gap(14).show(|ui| {
+                    ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
+                        let fg = ui.color(Token::Foreground);
+                        kit::text(ui, if d.is_new { "New host" } else { "Edit host" }, TextRole::Heading2, None, fg);
+                        ui.spacer();
+                        if !d.is_new && kit::key_chip(ui, "", "delete", false) {
+                            acts.push(Act::AskDelete);
+                        }
+                        if kit::key_chip(ui, "esc", "cancel", false) {
+                            acts.push(Act::Cancel);
+                        }
+                        if kit::key_chip(ui, &kit::cmd("↵"), "save", true) {
+                            acts.push(Act::Save);
+                        }
                     });
-                    ui.column().width(110.0).show(|ui| {
-                        ui.text_input(&mut d.port).label("Port").mono().fill_width().id("host-port");
-                    });
-                });
-                ui.text_input(&mut d.host.user).label("User").placeholder("deploy").mono().fill_width().id("host-user");
-                let opts: Vec<(Option<Uuid>, &str)> = keys.iter().map(|(id, l)| (*id, l.as_str())).collect();
-                ui.select(&mut d.host.key_id, &opts).label("Key").fill_width().show();
-                if d.host.key_id.is_none() {
-                    ui.text_input(&mut d.identity)
-                        .label("Identity file")
-                        .placeholder("~/.ssh/id_ed25519")
-                        .helper("Optional. A key file on disk, for keys that aren't in the vault.")
+                    let r = ui
+                        .text_input(&mut d.host.alias)
+                        .label("Alias")
+                        .placeholder("prod-api")
+                        .helper("What you type after ssh. No spaces.")
+                        .error(d.error.clone())
                         .mono()
                         .fill_width()
-                        .id("host-identity");
-                }
-                let jump_help = {
-                    let others: Vec<&str> = aliases.iter().map(String::as_str).filter(|a| *a != d.host.alias && !a.is_empty()).take(4).collect();
-                    if others.is_empty() { "Optional. Another host to hop through (ProxyJump).".to_owned() } else { format!("Optional. Another host to hop through, e.g. {}.", others.join(", ")) }
-                };
-                ui.text_input(&mut d.host.jump_host).label("Jump host").placeholder("bastion").helper(jump_help).mono().fill_width().id("host-jump");
-                ui.text_area(&mut d.options).label("Other options").placeholder("ServerAliveInterval 30").rows(2, 8).fill_width();
-                ui.tag_input(&mut d.host.tags).label("Tags").placeholder("add a tag").lowercase(true);
+                        .id("host-alias")
+                        .show();
+                    if d.focus > 0 {
+                        ui.request_focus(r.id);
+                        d.focus -= 1;
+                        ui.request_repaint_after(0.0);
+                    }
+                    ui.row().fill_width().gap(12).show(|ui| {
+                        ui.column().fill_width().show(|ui| {
+                            ui.text_input(&mut d.host.hostname).label("Hostname").placeholder("10.20.0.14").mono().fill_width().id("host-hostname");
+                        });
+                        ui.column().width(110.0).show(|ui| {
+                            ui.text_input(&mut d.port).label("Port").mono().fill_width().id("host-port");
+                        });
+                    });
+                    ui.text_input(&mut d.host.user).label("User").placeholder("deploy").mono().fill_width().id("host-user");
+                    let opts: Vec<(Option<Uuid>, &str)> = keys.iter().map(|(id, l)| (*id, l.as_str())).collect();
+                    ui.select(&mut d.host.key_id, &opts).label("Key").fill_width().show();
+                    if d.host.key_id.is_none() {
+                        ui.text_input(&mut d.identity)
+                            .label("Identity file")
+                            .placeholder("~/.ssh/id_ed25519")
+                            .helper("Optional. A key file on disk, for keys that aren't in the vault.")
+                            .mono()
+                            .fill_width()
+                            .id("host-identity");
+                    }
+                    let jump_help = {
+                        let others: Vec<&str> = aliases.iter().map(String::as_str).filter(|a| *a != d.host.alias && !a.is_empty()).take(4).collect();
+                        if others.is_empty() { "Optional. Another host to hop through (ProxyJump).".to_owned() } else { format!("Optional. Another host to hop through, e.g. {}.", others.join(", ")) }
+                    };
+                    ui.text_input(&mut d.host.jump_host).label("Jump host").placeholder("bastion").helper(jump_help).mono().fill_width().id("host-jump");
+                    ui.text_area(&mut d.options).label("Other options").placeholder("ServerAliveInterval 30").rows(2, 8).fill_width();
+                    ui.tag_input(&mut d.host.tags).label("Tags").placeholder("add a tag").lowercase(true);
+                });
             });
         });
     });
     let alias = d.host.alias.clone();
     let mut confirm = o.hosts.confirm_delete;
+    let mut discard = o.hosts.confirm_discard;
     let mut do_delete = false;
     ui.dialog("delete-host", &mut confirm)
         .title(format!("Delete “{alias}”?"))
@@ -443,6 +535,9 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
         .show(|ui| {
             ui.row().fill_width().gap(8).show(|ui| {
                 ui.spacer();
+                if kit::key_chip(ui, "esc", "cancel", false) {
+                    ui.close_layer();
+                }
                 if ui.button("Delete").danger().clicked() {
                     do_delete = true;
                 }
@@ -452,8 +547,29 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
         acts.push(Act::Delete);
         confirm = false;
     }
+    let mut do_discard = false;
+    ui.dialog("discard-host", &mut discard)
+        .title("Discard unsaved changes?")
+        .description("Your edits to this SSH host haven't been saved yet.")
+        .width(400.0)
+        .show(|ui| {
+            ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
+                ui.spacer();
+                if kit::key_chip(ui, "esc", "keep editing", false) {
+                    ui.close_layer();
+                }
+                if ui.button("Discard").danger().clicked() {
+                    do_discard = true;
+                }
+            });
+        });
+    if do_discard {
+        acts.push(Act::ForceCancel);
+        discard = false;
+    }
     o.hosts.confirm_delete = confirm;
-    if ui.key_pressed(Key::Escape) && !confirm {
+    o.hosts.confirm_discard = discard;
+    if ui.key_pressed(Key::Escape) && !confirm && !discard {
         acts.push(Act::Cancel);
     }
     if ui.modifiers().command() && ui.key_down(Key::Enter) {
@@ -677,11 +793,13 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
             if ui.shortcut(Key::ArrowDown)
                 && let Some(&i) = idx.get(pos.map_or(0, |p| (p + 1).min(idx.len().saturating_sub(1))))
             {
+                o.hosts.scroll_to_selected = true;
                 acts.push(Act::Select(o.vault.ssh_hosts[i].id));
             }
             if ui.shortcut(Key::ArrowUp)
                 && let Some(&i) = idx.get(pos.map_or(0, |p| p.saturating_sub(1)))
             {
+                o.hosts.scroll_to_selected = true;
                 acts.push(Act::Select(o.vault.ssh_hosts[i].id));
             }
             if ui.shortcut(Key::Enter) {
@@ -718,13 +836,38 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         Act::Edit => {
             if let (Some(h), Some(o)) = (selected, app.open_mut()) {
                 o.hosts.draft = Some(draft_of(&h, false));
+                o.hosts.confirm_discard = false;
             }
         }
         Act::Cancel => {
-            if let Some(o) = app.open_mut()
-                && o.hosts.draft.take().is_some_and(|d| d.is_new)
-            {
-                o.hosts.selected = None;
+            if let Some(o) = app.open_mut() {
+                if o.hosts.draft.as_ref().is_some_and(HostDraft::is_dirty) {
+                    o.hosts.confirm_discard = true;
+                } else if o.hosts.draft.take().is_some_and(|d| d.is_new) {
+                    o.hosts.selected = None;
+                }
+            }
+        }
+        Act::ForceCancel => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.confirm_discard = false;
+                if o.hosts.draft.take().is_some_and(|d| d.is_new) {
+                    o.hosts.selected = None;
+                }
+            }
+        }
+        Act::Tag(t) => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.tag = Some(t);
+                o.hosts.detail = false;
+                o.hosts.shown_at = now;
+            }
+        }
+        Act::ClearFilter => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.tag = None;
+                o.hosts.query.clear();
+                o.hosts.shown_at = now;
             }
         }
         Act::AskDelete => {
@@ -796,7 +939,12 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             let Some(h) = selected else { return };
             let Some(line) = app.open().map(|o| launch::command_line(&command(o, &h))) else { return };
             match app.copy_plain(&line) {
-                Ok(()) => ui.toast(Toast::new("Command copied").description(line)),
+                Ok(()) => {
+                    if let Some(o) = app.open_mut() {
+                        o.hosts.copied = Some(("cmd", now));
+                    }
+                    ui.toast(Toast::new("Command copied").description(line));
+                }
                 Err(e) => ui.toast(Toast::new("Couldn't copy").description(e).danger()),
             }
         }

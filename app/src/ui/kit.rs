@@ -71,10 +71,26 @@ pub fn ring_glyph(ui: &mut Ui, letter: &str, icon: Option<&str>, size: f32, on: 
 
 /// A key hint chip, e.g. `C copy`. Clickable; returns true when clicked.
 pub fn key_chip(ui: &mut Ui, key: &str, label: &str, primary: bool) -> bool {
+    key_chip_state(ui, key, label, primary, false)
+}
+
+/// Like [`key_chip`], briefly flashing green `✓ copied` when `copied` is true.
+pub fn key_chip_copied(ui: &mut Ui, key: &str, label: &str, primary: bool, copied: bool) -> bool {
+    if copied {
+        key_chip_state(ui, "✓", "copied", false, true)
+    } else {
+        key_chip_state(ui, key, label, primary, false)
+    }
+}
+
+fn key_chip_state(ui: &mut Ui, key: &str, label: &str, primary: bool, success: bool) -> bool {
     let id = ui.make_id(("key_chip", key, label));
     let ix = ui.interact(id, Sense::CLICK, false);
     let hover = ui.fade(id, 0, ix.hovered, 0.12, 0.2, Ease::Out);
-    let (fill, border, fg, dim) = if primary {
+    let (fill, border, fg, dim) = if success {
+        let ok = ui.color(Token::Success);
+        (ok.with_alpha(0.14), ok.with_alpha(0.45), ok, ok)
+    } else if primary {
         let a = ui.color(Token::Accent);
         (
             a.mix(ui.color(Token::AccentHover), hover),
@@ -108,6 +124,21 @@ pub fn key_chip(ui: &mut Ui, key: &str, label: &str, primary: bool) -> bool {
     ui.text_leaf(label.to_owned(), st, fg, false, false, Style::default());
     ui.end();
     ix.clicked
+}
+
+/// True while a recent copy flash (1.3 s) is active; requests a repaint to clear it.
+pub fn is_copied(ui: &mut Ui, state: Option<(&'static str, f64)>, key: &str) -> bool {
+    let Some((k, at)) = state else { return false };
+    if k != key {
+        return false;
+    }
+    let left = 1.3 - (ui.time() - at);
+    if left > 0.0 {
+        ui.request_repaint_after(left.min(0.25));
+        true
+    } else {
+        false
+    }
 }
 
 /// 30 ticks in a ring. `lit` ticks (fractional) take `lit_color`, the rest
@@ -334,6 +365,11 @@ pub fn centered(ui: &mut Ui, s: impl Into<String>, role: TextRole, color: Color,
 
 /// An empty state: the unlit ward with a title and a line of help.
 pub fn empty(ui: &mut Ui, size: f32, core_kind: WardCore, title: &str, desc: &str) {
+    empty_actions(ui, size, core_kind, title, desc, |_| {});
+}
+
+/// An empty state with optional action chips below the description.
+pub fn empty_actions(ui: &mut Ui, size: f32, core_kind: WardCore, title: &str, desc: &str, actions: impl FnOnce(&mut Ui)) {
     ui.column().fill_width().align(Align::Center).gap(8).pad(Sides::xy(16.0, 12.0)).show(|ui| {
         ward(ui, size, 0.0, Color::TRANSPARENT, 0.0, core_kind);
         let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
@@ -343,7 +379,219 @@ pub fn empty(ui: &mut Ui, size: f32, core_kind: WardCore, title: &str, desc: &st
                 centered(ui, desc, TextRole::Body, sec, 320.0);
             }
         });
+        ui.row().gap(8).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 }).align(Align::Center).show(actions);
     });
+}
+
+/// Centered max-width column inside a detail or settings panel so controls
+/// never drift across ultra-wide windows.
+pub fn panel_column(ui: &mut Ui, max_w: f32, pad: Sides, f: impl FnOnce(&mut Ui)) {
+    ui.column().fill_width().align(Align::Center).pad(pad).show(|ui| {
+        ui.begin(
+            Style { width: Size::FILL, max: vec2(max_w, f32::INFINITY), ..Style::default() },
+            None,
+            Sense::NONE,
+            CursorIcon::Default,
+            false,
+            None,
+        );
+        f(ui);
+        ui.end();
+    });
+}
+
+/// A crisp 7-px status dot (drawn as a circle so narrow status bars never
+/// truncate it into `...`).
+pub fn status_dot(ui: &mut Ui, color: Color) {
+    ui.leaf(
+        Style::default(),
+        vec2(8.0, 8.0),
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        Some(Box::new(move |cx, r| {
+            cx.painter.circle(r.center(), 3.5, color, 0.0, Color::TRANSPARENT);
+        })),
+    );
+}
+
+/// A clickable accent URL/link with an underline on hover.
+pub fn link(ui: &mut Ui, key: impl std::hash::Hash, label: &str, size: f32) -> bool {
+    let id = ui.make_id(("link", key));
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.08, 0.16, Ease::Out);
+    let acc = ui.color(Token::Accent).mix(ui.color(Token::AccentHover), hover);
+    ui.begin(
+        Style { dir: Dir::Row, align: Align::Center, ..Style::default() },
+        Some(id),
+        Sense::CLICK,
+        CursorIcon::Pointer,
+        false,
+        Some(Box::new(move |cx, r| {
+            if hover > 0.01 {
+                cx.painter.rect(Rect { min: vec2(r.min.x, r.max.y - 1.0), max: vec2(r.max.x, r.max.y) }, acc.multiply_alpha(hover));
+            }
+        })),
+    );
+    text(ui, label.to_owned(), TextRole::Body, Some(size), acc);
+    ui.end();
+    ix.clicked
+}
+
+/// Scrolls `scroll_key` so row `pos` (height `row_h`) stays within the viewport.
+pub fn scroll_into_view(ui: &mut Ui, scroll_key: &str, item_id: impl std::hash::Hash, pos: usize, row_h: f32) {
+    let sid = ui.scroll_id(scroll_key);
+    let Some(sr) = ui.rect_of(sid) else { return };
+    let vh = sr.height();
+    if vh <= 1.0 {
+        return;
+    }
+    let iid = ui.make_id(("item", item_id));
+    if let Some(ir) = ui.rect_of(iid) {
+        if ir.min.y < sr.min.y + 4.0 {
+            ui.scroll_to(sid, (pos as f32 * row_h - 6.0).max(0.0));
+        } else if ir.max.y > sr.max.y - 4.0 {
+            ui.scroll_to(sid, ((pos + 1) as f32 * row_h - vh + 10.0).max(0.0));
+        }
+    } else {
+        ui.scroll_to(sid, (pos as f32 * row_h - vh * 0.4).max(0.0));
+    }
+}
+
+/// A subtle ghost chip (no border until hovered), matching the v2 sort control.
+pub fn ghost_chip(ui: &mut Ui, key: &str, label: &str) -> bool {
+    let id = ui.make_id(("ghost_chip", key, label));
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
+    let hov = ui.color(Token::Hover);
+    let border = ui.color(Token::BorderSubtle).multiply_alpha(hover);
+    let fg = ui.color(Token::TextMuted).mix(ui.color(Token::Foreground), hover);
+    ui.begin(
+        Style { dir: Dir::Row, height: Size::Fixed(24.0), pad: Sides::xy(7.0, 0.0), gap: 5.0, align: Align::Center, ..Style::default() },
+        Some(id),
+        Sense::CLICK,
+        CursorIcon::Pointer,
+        false,
+        Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(6.0), Color::TRANSPARENT.mix(hov, hover), 1.0, border))),
+    );
+    if !key.is_empty() {
+        mono(ui, key, 11.0, fg);
+    }
+    mono(ui, label, 11.0, fg);
+    ui.end();
+    ix.clicked
+}
+
+/// Segmented control with track-relative pill animation (stays anchored on
+/// window resize and sidebar collapse). Returns true when the value changed.
+pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    segmented_sized(ui, value, options, false)
+}
+
+/// Compact segmented control for side panes and dense toolbars.
+pub fn segmented_sm<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    segmented_sized(ui, value, options, true)
+}
+
+fn segmented_sized<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], small: bool) -> bool {
+    use lumen_gpui::lumen_core::theme::Elevation;
+    let key: Vec<&str> = options.iter().map(|o| o.1).collect();
+    let group = ui.make_id(("ward_segmented", small, key));
+    let mo = ui.motion();
+    let ids: Vec<_> = options.iter().map(|o| group.with(o.1)).collect();
+    let old = *value;
+    let mut ixs = Vec::with_capacity(options.len());
+    for (i, &(v, _)) in options.iter().enumerate() {
+        let ix = ui.interact(ids[i], Sense::CLICK, false);
+        if ix.clicked {
+            *value = v;
+        }
+        ixs.push(ix);
+    }
+    let changed = *value != old;
+    let sel = options.iter().position(|o| o.0 == *value);
+    let sel_id = sel.map(|i| ids[i]);
+    let pressed_sel = sel.is_some_and(|i| ixs[i].pressed);
+    let squeeze = ui.spring(group, 0, if pressed_sel { 1.0 } else { 0.0 }, if pressed_sel { mo.snappy } else { mo.bouncy });
+    let dark = if ui.mode() == Mode::Dark { 1.0 } else { 0.0 };
+    let track = ui.color(Token::Pressed);
+    let pill = ui.color(Token::SurfaceRaised).over(Color::WHITE.with_alpha(0.12 * dark));
+    let shadows = Elevation::Knob.shadows(dark, ui.color(Token::ShadowInk));
+    let h = if small { 26.0 } else { 32.0 };
+    let pad_x = if small { 9.0 } else { 12.0 };
+    let radius = if small { 7.0 } else { 9.0 };
+    let inner_r = radius - 2.0;
+    let smooth = mo.smooth;
+    let reduced = ui.reduced_motion();
+    let anim_key = group.with("pill");
+
+    let node = ui.begin(
+        Style { dir: Dir::Row, height: Size::Fixed(h + 4.0), pad: Sides::all(2.0), gap: 0.0, align: Align::Center, ..Style::default() },
+        Some(group),
+        Sense::NONE,
+        CursorIcon::Default,
+        false,
+        None,
+    );
+    ui.set_paint(
+        node,
+        Box::new(move |cx, r| {
+            cx.painter.rrect(r, Corners::all(radius), track, 0.0, Color::TRANSPARENT);
+            let Some(s) = sel_id.and_then(|id| cx.rects.get(&id).copied()) else { return };
+            let rel_x = s.min.x - r.min.x;
+            let (x, w) = if reduced {
+                (rel_x, s.width())
+            } else {
+                let first = cx.anims.spring_state(anim_key, 0).is_none();
+                let x = cx.anims.spring_from(anim_key, 0, rel_x, rel_x, smooth);
+                let w = cx.anims.spring_from(anim_key, 1, s.width(), s.width(), smooth);
+                if first { (rel_x, s.width()) } else { (x, w) }
+            };
+            let pr = Rect::from_xywh(r.min.x + x, s.min.y, w, s.height()).expand(-0.75 * squeeze);
+            cx.painter.shadows(pr, Corners::all(inner_r), &shadows);
+            cx.painter.rrect_unsnapped(pr, Corners::all(inner_r), [pill; 2], 0.0, Color::TRANSPARENT);
+        }),
+    );
+    let mut ts = ui.text_style(TextRole::Body);
+    if small {
+        ts.size = 12.0;
+        ts.line_height = 16.0;
+    } else {
+        ts.size = 13.0;
+        ts.line_height = 18.0;
+    }
+    for (i, &(_, label)) in options.iter().enumerate() {
+        let ix = ixs[i];
+        let selected = sel == Some(i);
+        let hv = ui.fade(ix.id, 1, ix.hovered && !selected, mo.hover_in, mo.hover_out, Ease::Linear);
+        let st = ui.fade(ix.id, 2, selected, mo.selected, mo.selected, Ease::Out);
+        let fg = ui.color(Token::TextSecondary).mix(ui.color(Token::Foreground), hv.max(st));
+        let hover_fill = ui.color(Token::Hover).multiply_alpha(hv);
+        ui.begin(
+            Style {
+                dir: Dir::Row,
+                height: Size::FILL,
+                min: vec2(if small { 34.0 } else { 44.0 }, 0.0),
+                pad: Sides::xy(pad_x, 0.0),
+                align: Align::Center,
+                justify: Justify::Center,
+                ..Style::default()
+            },
+            Some(ix.id),
+            Sense::CLICK,
+            CursorIcon::Pointer,
+            false,
+            Some(Box::new(move |cx, r| {
+                if hover_fill.a > 0.0 {
+                    cx.painter.rrect(r, Corners::all(inner_r), hover_fill, 0.0, Color::TRANSPARENT);
+                }
+            })),
+        );
+        ui.text_leaf(label.to_owned(), ts, fg, false, false, Style::default());
+        ui.end();
+    }
+    ui.end();
+    changed
 }
 
 /// The first item in a section lights the ward: ticks one after another
@@ -451,7 +699,10 @@ pub fn strength_meter(ui: &mut Ui, pw: &str) {
     };
     dither_meter(ui, 8, on, color, vec2(9.0, 9.0));
     let c = ui.color(Token::TextMuted);
-    mono(ui, format!("{} bits", bits.round() as u32), 11.0, c);
+    let mut st = ui.text_style(TextRole::Mono);
+    st.line_height = st.line_height * 11.0 / st.size;
+    st.size = 11.0;
+    ui.text_leaf(format!("{} bits", bits.round() as u32), st, c, false, false, Style::default());
 }
 
 /// A small mono label above a field (dialogs).

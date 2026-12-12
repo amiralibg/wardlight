@@ -101,6 +101,8 @@ pub struct UnlockForm {
     pub bio: Option<mpsc::Receiver<biometric::Outcome>>,
     /// The lock screen already asked for a fingerprint by itself once.
     pub bio_asked: bool,
+    /// Focus the master password field once when shown.
+    pub focused_once: bool,
 }
 
 #[derive(Default)]
@@ -110,6 +112,7 @@ pub struct CreateForm {
     pub remember: bool,
     pub error: Option<String>,
     pub job: Option<CreateJob>,
+    pub focused_once: bool,
 }
 
 /// An entry being edited (or created).
@@ -121,19 +124,48 @@ pub struct Draft {
     pub totp: Zeroizing<String>,
     pub folder: String,
     pub error: Option<String>,
+    /// Snapshot of original fields for unsaved-changes detection.
+    pub snapshot: (String, String, String, String, String, String, String, Vec<String>, bool),
+    pub focus: u8,
 }
 
 impl Draft {
     pub fn of(e: &Entry, is_new: bool) -> Self {
+        let folder = e.folder.clone().unwrap_or_default();
+        let snapshot = (
+            e.title.clone(),
+            e.username.clone(),
+            e.password.expose().to_owned(),
+            e.url.clone(),
+            e.totp.expose().to_owned(),
+            folder.clone(),
+            e.notes.expose().to_owned(),
+            e.tags.clone(),
+            e.favorite,
+        );
         Self {
             entry: e.clone(),
             is_new,
             password: Zeroizing::new(e.password.expose().to_owned()),
             notes: Zeroizing::new(e.notes.expose().to_owned()),
             totp: Zeroizing::new(e.totp.expose().to_owned()),
-            folder: e.folder.clone().unwrap_or_default(),
+            folder,
             error: None,
+            snapshot,
+            focus: 2,
         }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.entry.title != self.snapshot.0
+            || self.entry.username != self.snapshot.1
+            || self.password.as_str() != self.snapshot.2
+            || self.entry.url != self.snapshot.3
+            || self.totp.as_str() != self.snapshot.4
+            || self.folder != self.snapshot.5
+            || self.notes.as_str() != self.snapshot.6
+            || self.entry.tags != self.snapshot.7
+            || self.entry.favorite != self.snapshot.8
     }
 }
 
@@ -147,13 +179,19 @@ pub struct PasswordsView {
     pub tag: Option<String>,
     pub selected: Option<Uuid>,
     pub reveal: bool,
+    pub revealed_at: Option<f64>,
     pub history_open: bool,
     pub draft: Option<Draft>,
     /// Narrow layout: showing the detail pane.
     pub detail: bool,
     pub confirm_delete: bool,
+    pub confirm_discard: bool,
+    /// Which field was just copied and when (`ui.time()`), for brief chip feedback.
+    pub copied: Option<(&'static str, f64)>,
     /// When the list (re)appeared, for the staggered entrance.
     pub shown_at: f64,
+    /// Scroll the selected list row into view on the next frame.
+    pub scroll_to_selected: bool,
 }
 
 impl PasswordsView {
@@ -272,6 +310,9 @@ pub struct KeysView {
     pub selected: Option<Uuid>,
     pub detail: bool,
     pub shown_at: f64,
+    pub pub_expanded: bool,
+    pub copied: Option<(&'static str, f64)>,
+    pub scroll_to_selected: bool,
     pub generate: Option<GenForm>,
     pub import: Option<ImportForm>,
     pub export: Option<ExportForm>,
@@ -288,6 +329,21 @@ pub struct HostDraft {
     pub options: String,
     pub error: Option<String>,
     pub focus: u8,
+    pub snapshot: (String, String, String, String, Option<Uuid>, String, String, String, Vec<String>),
+}
+
+impl HostDraft {
+    pub fn is_dirty(&self) -> bool {
+        self.host.alias != self.snapshot.0
+            || self.host.hostname != self.snapshot.1
+            || self.port != self.snapshot.2
+            || self.host.user != self.snapshot.3
+            || self.host.key_id != self.snapshot.4
+            || self.identity != self.snapshot.5
+            || self.host.jump_host != self.snapshot.6
+            || self.options != self.snapshot.7
+            || self.host.tags != self.snapshot.8
+    }
 }
 
 /// Hosts found in ~/.ssh/config, waiting for the user to pick.
@@ -327,6 +383,9 @@ pub struct HostsView {
     pub shown_at: f64,
     pub draft: Option<HostDraft>,
     pub confirm_delete: bool,
+    pub confirm_discard: bool,
+    pub copied: Option<(&'static str, f64)>,
+    pub scroll_to_selected: bool,
     pub import: Option<HostImport>,
     pub write: Option<WriteForm>,
     pub config: Option<ConfigCache>,
@@ -551,6 +610,48 @@ impl App {
             palette_last: String::new(),
             terminal_request: None,
         }
+    }
+
+    /// Breadcrumb trail for the title bar (e.g. `passwords / work`, `backups / import`).
+    pub fn crumb(&self) -> String {
+        let Some(o) = self.open() else { return String::new() };
+        match o.section {
+            Section::Passwords => {
+                if o.pw.draft.as_ref().is_some_and(|d| d.is_new) {
+                    "passwords / new".into()
+                } else if o.pw.draft.is_some() {
+                    "passwords / edit".into()
+                } else if let Some(f) = &o.pw.folder {
+                    format!("passwords / {f}")
+                } else if let Some(t) = &o.pw.tag {
+                    format!("passwords / #{t}")
+                } else {
+                    "passwords".into()
+                }
+            }
+            Section::SshHosts => {
+                if o.hosts.draft.as_ref().is_some_and(|d| d.is_new) {
+                    "ssh hosts / new".into()
+                } else if o.hosts.draft.is_some() {
+                    "ssh hosts / edit".into()
+                } else if let Some(t) = &o.hosts.tag {
+                    format!("ssh hosts / #{t}")
+                } else {
+                    "ssh hosts".into()
+                }
+            }
+            Section::Backups if o.backups.import.is_some() => "backups / import".into(),
+            s => s.slug().to_owned(),
+        }
+    }
+
+    /// Read the vault file's KDF memory cost in MiB for the lock screen hint.
+    pub fn vault_kdf_mib(&self) -> u32 {
+        std::fs::read(self.file.path())
+            .ok()
+            .and_then(|b| (b.len() >= 12).then(|| u32::from_le_bytes([b[8], b[9], b[10], b[11]]) / 1024))
+            .filter(|&m| m > 0)
+            .unwrap_or(64)
     }
 
     pub fn is_open(&self) -> bool {

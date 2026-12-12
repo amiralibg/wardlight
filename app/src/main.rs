@@ -15,6 +15,7 @@ mod config;
 mod demo;
 mod keychain;
 mod pick;
+mod sleep;
 mod state;
 mod titlebar;
 mod update;
@@ -34,7 +35,7 @@ use gpui::{
 use lumen_gpui::LumenView;
 use lumen_gpui::lumen_core::Mode;
 
-use config::{Paths, ThemePref};
+use config::{Paths, ThemePref, WindowGeom};
 use state::App;
 use titlebar::{BarState, Variant};
 
@@ -44,12 +45,19 @@ struct Shell {
     activity: Rc<Cell<Instant>>,
     /// Monotonic and wall-clock readings at the last tick, to notice sleep.
     clocks: (Instant, SystemTime),
+    /// Last displayed whole-minute auto-lock readout (avoids 1-Hz idle repaints).
+    last_lock_min: Option<u64>,
+    /// Last saved window geometry (persisted when settled).
+    last_geom: Option<WindowGeom>,
     _watch: Subscription,
     _timer: Task<()>,
     _quit: Subscription,
 }
 
-gpui::actions!(wardlight, [Quit, Hide, HideOthers, ShowAll, Minimize, CloseWindow, CheckForUpdates]);
+gpui::actions!(
+    wardlight,
+    [Quit, Hide, HideOthers, ShowAll, Minimize, CloseWindow, CheckForUpdates, OpenSettings, LockVault, NewItem, OpenGenerator, OpenPalette]
+);
 
 /// The macOS menu bar (and the shortcuts every Mac app has).
 fn menus(cx: &mut GpuiApp) {
@@ -70,13 +78,24 @@ fn menus(cx: &mut GpuiApp) {
         Menu {
             name: "Wardlight".into(),
             items: vec![
+                MenuItem::action("Settings…", OpenSettings),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::separator(),
+                MenuItem::action("Lock Vault", LockVault),
                 MenuItem::separator(),
                 MenuItem::action("Hide Wardlight", Hide),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
                 MenuItem::action("Quit Wardlight", Quit),
+            ],
+        },
+        Menu {
+            name: "Vault".into(),
+            items: vec![
+                MenuItem::action("New Item", NewItem),
+                MenuItem::action("Generate Password…", OpenGenerator),
+                MenuItem::action("Command Palette…", OpenPalette),
             ],
         },
         Menu { name: "Window".into(), items: vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Close", CloseWindow)] },
@@ -92,7 +111,7 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
     let translucent = app.settings.translucent;
     backdrop::apply(window, translucent, mode.map(|m| m == Mode::Dark));
     cx.new(|cx| {
-        let view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default()));
+        let view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default(), translucent));
         // Translucent: lumen leaves its background clear and the shell paints
         // a see-through one over the blurred desktop.
         let view = if translucent { view.transparent() } else { view };
@@ -107,6 +126,7 @@ impl Shell {
     fn new(app: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = app.activity.clone();
         biometric::set_parent(window);
+        let last_geom = app.settings.window;
         let panel = build_panel(app, window, cx);
         let watch = Self::watch(&panel, window, cx);
         let timer = cx.spawn_in(window, async move |this, cx| {
@@ -129,6 +149,8 @@ impl Shell {
             variant: Variant::detect(),
             activity,
             clocks: (Instant::now(), SystemTime::now()),
+            last_lock_min: None,
+            last_geom,
             _watch: watch,
             _timer: timer,
             _quit: quit,
@@ -184,8 +206,23 @@ impl Shell {
         }
     }
 
-    /// Once a second: auto-lock, lock on sleep, clipboard clearing, updates.
-    fn tick(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Once a second: auto-lock, lock on sleep, clipboard clearing, updates, window geometry.
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Persist window bounds when moved or resized (outside --demo).
+        let is_demo = self.panel.read(cx).state().demo;
+        if !is_demo && !window.is_maximized() && !window.is_fullscreen() {
+            let b = window.bounds();
+            let g = WindowGeom { x: f32::from(b.origin.x), y: f32::from(b.origin.y), width: f32::from(b.size.width), height: f32::from(b.size.height) };
+            if g.width >= 380.0 && g.height >= 520.0 && self.last_geom != Some(g) {
+                self.last_geom = Some(g);
+                self.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        app.settings.window = Some(g);
+                        app.save_settings();
+                    })
+                });
+            }
+        }
         let s = self.panel.read(cx).state();
         let auto = s.settings.check_updates && !s.demo;
         if s.updater.wants_tick(auto) {
@@ -207,15 +244,20 @@ impl Shell {
         let mono = i0.elapsed();
         let wall = SystemTime::now().duration_since(w0).unwrap_or_default();
         self.clocks = (Instant::now(), SystemTime::now());
-        // The monotonic clock stops during sleep on macOS and Linux; the wall
-        // clock doesn't. A big gap means the machine slept.
-        // TODO: also listen for NSWorkspaceWillSleepNotification / WM_POWERBROADCAST
-        // / logind PrepareForSleep to lock before the lid closes, not after.
-        let slept = wall > mono + Duration::from_secs(15);
+        let slept = sleep::take() || wall > mono + Duration::from_secs(15);
         let s = self.panel.read(cx).state();
         let lock = s.is_open() && ((slept && s.settings.lock_on_sleep) || s.lock_in().is_some_and(|d| d.is_zero()));
         let clip_due = s.clip.status().is_some_and(|c| c.secs_left == 0);
-        let counting = s.clip.status().is_some() || s.lock_in().is_some();
+        let clip_active = s.clip.status().is_some();
+        let lock_in = s.lock_in();
+        let lock_secs = lock_in.map(|d| d.as_secs());
+        let lock_min = lock_secs.map(|sec| sec.div_ceil(60));
+        let lock_tick = match lock_secs {
+            Some(sec) if sec < 60 => true,
+            Some(_) => lock_min != self.last_lock_min,
+            None => false,
+        };
+        self.last_lock_min = lock_min;
         if lock || clip_due {
             self.panel.update(cx, |p, cx| {
                 p.update(cx, |app| {
@@ -225,8 +267,8 @@ impl Shell {
                     app.clip.tick();
                 })
             });
-        } else if counting {
-            // Countdowns in the status bar.
+        } else if clip_active || lock_tick {
+            // Only repaint when the clipboard bar is active or the visible auto-lock text changed.
             self.panel.update(cx, |p, cx| p.refresh(cx));
         }
     }
@@ -234,12 +276,17 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Lock immediately on the first frame after an OS sleep notification so
+        // an unlocked vault is never painted on wake.
+        if sleep::take() && self.panel.read(cx).state().settings.lock_on_sleep {
+            self.panel.update(cx, |p, cx| p.update(cx, |app| app.lock()));
+        }
         let s = self.panel.read(cx).state();
         let st = BarState {
             chrome: s.chrome,
             unlocked: s.is_open(),
-            crumb: s.open().map(|o| o.section.slug().to_owned()).unwrap_or_default(),
-            narrow: s.narrow,
+            crumb: s.crumb(),
+            narrow: window.viewport_size().width < px(680.),
             compact: window.viewport_size().width < px(1100.),
             translucent: s.applied_translucent,
         };
@@ -297,6 +344,37 @@ impl Render for Shell {
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|shell, _: &CheckForUpdates, _, cx| {
                 shell.panel.update(cx, |p, cx| p.update(cx, |app| app.updater.check_now()));
+            }))
+            .on_action(cx.listener(|shell, _: &OpenSettings, _, cx| {
+                shell.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        if let Some(o) = app.open_mut() {
+                            o.section = state::Section::Settings;
+                        }
+                    })
+                });
+            }))
+            .on_action(cx.listener(|shell, _: &LockVault, _, cx| {
+                shell.panel.update(cx, |p, cx| p.update(cx, |app| app.lock()));
+            }))
+            .on_action(cx.listener(|shell, _: &NewItem, _, cx| {
+                shell.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| ui::trigger_new(app))
+                });
+            }))
+            .on_action(cx.listener(|shell, _: &OpenGenerator, _, cx| {
+                shell.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        if app.is_open() {
+                            let in_ed = app.open().is_some_and(|o| o.section == state::Section::Passwords && o.pw.draft.is_some());
+                            app.generator.show(in_ed);
+                        }
+                    })
+                });
+            }))
+            .on_action(cx.listener(|shell, _: &OpenPalette, window, cx| {
+                shell.panel.update(cx, |p, cx| p.update(cx, |app| app.palette = app.is_open()));
+                shell.panel.read(cx).focus_handle().focus(window);
             }))
             .child(bar)
             .child(div().flex_1().min_h_0().child(self.panel.clone()))
@@ -360,7 +438,9 @@ fn main() {
     };
 
     biometric::probe();
+    sleep::install();
     let variant = Variant::detect();
+    let saved_geom = if demo || window_arg.is_some() { None } else { config::Settings::load(&paths.settings).window };
     lumen_gpui::application().run(move |cx: &mut GpuiApp| {
         menus(cx);
         // One window: closing it quits (and locks).
@@ -370,7 +450,10 @@ fn main() {
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let bounds = match saved_geom {
+            Some(g) if g.width >= 380.0 && g.height >= 520.0 => Bounds::new(point(px(g.x), px(g.y)), size(px(g.width), px(g.height))),
+            _ => Bounds::centered(None, size(px(1280.), px(800.)), cx),
+        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

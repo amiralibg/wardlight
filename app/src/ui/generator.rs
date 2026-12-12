@@ -110,7 +110,7 @@ pub fn dialog(ui: &mut Ui, app: &mut App) {
     ui.dialog("generator", &mut open).title("Generate").width(460.0).show(|ui| {
         ui.column().fill_width().gap(14).show(|ui| {
             ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
-                if ui.segmented(&mut g.mode, &[(0, "Password"), (1, "Passphrase")]).changed() {
+                if kit::segmented(ui, &mut g.mode, &[(0, "Password"), (1, "Passphrase")]) {
                     changed = true;
                 }
                 ui.spacer();
@@ -134,7 +134,7 @@ pub fn dialog(ui: &mut Ui, app: &mut App) {
             });
             if g.mode == 0 {
                 let mut len = g.pw.length as f32;
-                if ui.slider("Length", &mut len, 8.0..=64.0).step(1.0).readout(format!("{}", g.pw.length)).width(420.0).changed() {
+                if ui.slider("Length", &mut len, 8.0..=64.0).step(1.0).readout(format!("{}", g.pw.length)).width(f32::INFINITY).changed() {
                     g.pw.length = len.round() as usize;
                     changed = true;
                 }
@@ -153,7 +153,7 @@ pub fn dialog(ui: &mut Ui, app: &mut App) {
                 });
             } else {
                 let mut words = g.pp.words as f32;
-                if ui.slider("Words", &mut words, 3.0..=10.0).step(1.0).readout(format!("{}", g.pp.words)).width(420.0).changed() {
+                if ui.slider("Words", &mut words, 3.0..=10.0).step(1.0).readout(format!("{}", g.pp.words)).width(f32::INFINITY).changed() {
                     g.pp.words = words.round() as usize;
                     changed = true;
                 }
@@ -170,7 +170,7 @@ pub fn dialog(ui: &mut Ui, app: &mut App) {
                         "_" => 3,
                         _ => 0,
                     };
-                    if ui.segmented(&mut sep, &[(0, "-"), (1, "."), (2, "space"), (3, "_")]).changed() {
+                    if kit::segmented_sm(ui, &mut sep, &[(0, "-"), (1, "."), (2, "space"), (3, "_")]) {
                         g.pp.separator = ["-", ".", " ", "_"][sep as usize].into();
                         changed = true;
                     }

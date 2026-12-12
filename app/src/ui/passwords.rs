@@ -25,8 +25,11 @@ enum Act {
     Favorite,
     Edit,
     New,
+    Import,
+    ClearFilters,
     Save,
     Cancel,
+    ForceCancel,
     AskDelete,
     Delete,
     Generate,
@@ -94,8 +97,9 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
         None => col.fill_width(),
     };
     let total = o.vault.entries.len();
+    let has_filter = o.pw.folder.is_some() || o.pw.tag.is_some();
     col.show(|ui| {
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).align(Align::Center).show(|ui| {
+        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
             let fg = ui.color(Token::Foreground);
             let title =
                 o.pw.folder
@@ -104,19 +108,29 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
                     .or(o.pw.tag.as_ref().map(|t| format!("#{t}")))
                     .unwrap_or_else(|| "Passwords".into());
             kit::text(ui, title, TextRole::Heading2, None, fg);
+            if has_filter && kit::ghost_chip(ui, "×", "all") {
+                acts.push(Act::ClearFilters);
+            }
             ui.spacer();
-            if kit::key_chip(ui, if cfg!(target_os = "macos") { "⌘N" } else { "Ctrl+N" }, "new", false) {
+            if kit::key_chip(ui, &kit::cmd("N"), "new", false) {
                 acts.push(Act::New);
             }
         });
+        let results = (!o.pw.query.is_empty()).then_some(idx.len());
         ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
-            ui.search_field(&mut o.pw.query).placeholder(format!("filter {total} items")).cmd_key('f').fill_width().id("pw-search");
+            ui.search_field(&mut o.pw.query)
+                .placeholder(format!("filter {total} items"))
+                .shortcut(kit::cmd("F"))
+                .results(results)
+                .cmd_key('f')
+                .fill_width()
+                .id("pw-search");
         });
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(8).align(Align::Center).show(|ui| {
-            ui.segmented(&mut o.pw.filter, &[(0, "All"), (1, "Favorites"), (2, "2FA")]);
+        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
+            kit::segmented_sm(ui, &mut o.pw.filter, &[(0, "All"), (1, "Favorites"), (2, "2FA")]);
             ui.spacer();
             let labels = ["title", "updated", "created"];
-            if kit::key_chip(ui, "↕", labels[o.pw.sort as usize % 3], false) {
+            if kit::ghost_chip(ui, "↕", labels[o.pw.sort as usize % 3]) {
                 o.pw.sort = (o.pw.sort + 1) % 3;
             }
         });
@@ -128,14 +142,47 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
             return;
         }
         if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(20.0, 28.0)).show(|ui| {
                 if total == 0 {
-                    kit::empty(ui, 132.0, kit::WardCore::Keyhole, "No passwords yet", "Add your first one with ⌘N, or import from Bitwarden or a CSV file in Backups.");
+                    kit::empty_actions(
+                        ui,
+                        132.0,
+                        kit::WardCore::Keyhole,
+                        "No passwords yet",
+                        "Add your first login, or drop a browser or Bitwarden export on the window.",
+                        |ui| {
+                            if kit::key_chip(ui, &kit::cmd("N"), "new", true) {
+                                acts.push(Act::New);
+                            }
+                            if kit::key_chip(ui, "", "import…", false) {
+                                acts.push(Act::Import);
+                            }
+                        },
+                    );
                 } else {
-                    kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Try fewer words, or clear the folder and tag filters.");
+                    kit::empty_actions(
+                        ui,
+                        92.0,
+                        kit::WardCore::Icon("search"),
+                        "Nothing matches",
+                        "Try fewer words, or clear the active filters.",
+                        |ui| {
+                            if kit::key_chip(ui, "", "clear filters", false) {
+                                acts.push(Act::ClearFilters);
+                            }
+                        },
+                    );
                 }
             });
             return;
+        }
+        if o.pw.scroll_to_selected {
+            o.pw.scroll_to_selected = false;
+            if let Some(sel) = o.pw.selected
+                && let Some(pos) = idx.iter().position(|&i| o.vault.entries[i].id == sel)
+            {
+                kit::scroll_into_view(ui, "pw-list", ("entry", sel), pos, 54.0);
+            }
         }
         ui.scroll("pw-list").show(|ui| {
             ui.column().fill_width().gap(2).show(|ui| {
@@ -159,23 +206,66 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], reused: &HashMap<Str
 fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let Some(id) = o.pw.selected else {
         kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(24.0, 32.0)).show(|ui| {
-                kit::empty(ui, 92.0, kit::WardCore::Keyhole, "Nothing selected", "Pick an item from the list.");
+            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(32.0, 32.0)).show(|ui| {
+                if o.vault.entries.is_empty() {
+                    let (fg, sec, muted) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary), ui.color(Token::TextMuted));
+                    ui.column().width(360.0).align(Align::Center).gap(10).show(|ui| {
+                        kit::centered(ui, "Your vault is ready", TextRole::Heading2, fg, 340.0);
+                        kit::centered(
+                            ui,
+                            "Store logins, one-time codes and recovery notes here. Everything stays encrypted in one local file.",
+                            TextRole::Body,
+                            sec,
+                            340.0,
+                        );
+                        ui.row().gap(8).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 }).show(|ui| {
+                            if kit::key_chip(ui, &kit::cmd("N"), "add a password", true) {
+                                acts.push(Act::New);
+                            }
+                            if kit::key_chip(ui, "", "import from browser…", false) {
+                                acts.push(Act::Import);
+                            }
+                        });
+                        kit::centered(ui, "or drop a .csv, Bitwarden .json or .wardlight file anywhere", TextRole::Mono, muted, 380.0);
+                    });
+                } else {
+                    kit::empty(ui, 92.0, kit::WardCore::Keyhole, "Nothing selected", "Pick an item from the list.");
+                }
             });
         });
         return;
     };
     let Some(e) = o.vault.entry(id).cloned() else { return };
+    // Auto-hide revealed passwords after 30 s or when the window loses focus.
+    if o.pw.reveal {
+        let now = ui.time();
+        let expired = o.pw.revealed_at.is_some_and(|t| now - t > 30.0);
+        if expired || !ui.window_focused() {
+            o.pw.reveal = false;
+            o.pw.revealed_at = None;
+        } else if let Some(t) = o.pw.revealed_at {
+            ui.request_repaint_after((30.0 - (now - t)).max(0.5));
+        }
+    }
+    let shared_with: Vec<String> = if e.password.is_empty() {
+        Vec::new()
+    } else {
+        o.vault
+            .entries
+            .iter()
+            .filter(|other| other.id != e.id && !other.password.is_empty() && other.password.expose() == e.password.expose())
+            .map(|other| if other.title.is_empty() { "Untitled".to_owned() } else { other.title.clone() })
+            .collect()
+    };
     let reveal = o.pw.reveal;
     let history_open = o.pw.history_open;
+    let copied = o.pw.copied;
     let narrow = fit == Fit::Narrow;
     let k = |s: &'static str| if hints { s } else { "" };
+    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 14.0, bottom: 28.0 };
     kit::panel(ui, |ui| {
         ui.scroll("pw-detail").show(|ui| {
-            ui.column()
-                .fill_width()
-                .pad(Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 14.0, bottom: 28.0 })
-                .show(|ui| {
+            kit::panel_column(ui, 780.0, pad, |ui| {
                     ui.row().fill_width().gap(6).align(Align::Center).show(|ui| {
                         if narrow && ui.button("Passwords").ghost().small().icon("chevron-left").clicked() {
                             acts.push(Act::Back);
@@ -209,42 +299,55 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                     let fg = ui.color(Token::Foreground);
                     let muted = ui.color(Token::TextMuted);
                     if !e.username.is_empty() {
+                        let c_user = kit::is_copied(ui, copied, "user");
                         kit::kv_row(
                             ui,
                             "user",
                             |ui| kit::text(ui, e.username.clone(), TextRole::Body, Some(14.5), fg),
                             |ui| {
-                                if kit::key_chip(ui, k("U"), "copy", false) {
+                                if kit::key_chip_copied(ui, k("U"), "copy", false, c_user) {
                                     acts.push(Act::CopyUser);
                                 }
                             },
                         );
                     }
                     if !e.password.is_empty() {
+                        let c_pass = kit::is_copied(ui, copied, "pass");
                         kit::kv_row(
                             ui,
                             "password",
                             |ui| {
-                                ui.row().gap(14).align(Align::Center).show(|ui| {
+                                ui.row().gap(12).align(Align::Center).wrap().show(|ui| {
                                     if reveal {
-                                        kit::mono(ui, e.password.expose(), 14.0, fg);
+                                        kit::mono_wrap(ui, e.password.expose(), 14.0, fg);
                                     } else {
                                         kit::mono(ui, format!("hidden · {} chars", e.password.expose().chars().count()), 13.0, muted);
                                     }
-                                    kit::strength_meter(ui, e.password.expose());
+                                    ui.row().gap(8).align(Align::Center).show(|ui| {
+                                        kit::strength_meter(ui, e.password.expose());
+                                    });
                                 });
+                                if !shared_with.is_empty() {
+                                    let others = if shared_with.len() <= 3 {
+                                        shared_with.join(", ")
+                                    } else {
+                                        format!("{} and {} more", shared_with[..2].join(", "), shared_with.len() - 2)
+                                    };
+                                    kit::note(ui, "triangle-alert", format!("Reused password — also used on {others}. Press E to replace it."), true);
+                                }
                             },
                             |ui| {
                                 if kit::key_chip(ui, k("R"), if reveal { "hide" } else { "reveal" }, false) {
                                     acts.push(Act::Reveal);
                                 }
-                                if kit::key_chip(ui, k("C"), "copy", true) {
+                                if kit::key_chip_copied(ui, k("C"), "copy", true, c_pass) {
                                     acts.push(Act::CopyPass);
                                 }
                             },
                         );
                     }
                     if !e.totp.is_empty() {
+                        let c_code = kit::is_copied(ui, copied, "code");
                         match Totp::parse(e.totp.expose()) {
                             Ok(t) => {
                                 let (code, left) = t.now();
@@ -261,7 +364,7 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                                         });
                                     },
                                     |ui| {
-                                        if kit::key_chip(ui, k("T"), "copy", false) {
+                                        if kit::key_chip_copied(ui, k("T"), "copy", false, c_code) {
                                             acts.push(Act::CopyCode);
                                         }
                                     },
@@ -275,24 +378,31 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                         }
                     }
                     if !e.url.is_empty() {
-                        let acc = ui.color(Token::Accent);
+                        let (mut open_a, mut open_b) = (false, false);
                         kit::kv_row(
                             ui,
                             "url",
-                            |ui| kit::text(ui, e.url.clone(), TextRole::Body, Some(14.5), acc),
+                            |ui| {
+                                if kit::link(ui, ("url", e.id), &e.url, 14.5) {
+                                    open_a = true;
+                                }
+                            },
                             |ui| {
                                 if kit::key_chip(ui, k("O"), "open", false) {
-                                    acts.push(Act::OpenUrl);
+                                    open_b = true;
                                 }
                             },
                         );
+                        if open_a || open_b {
+                            acts.push(Act::OpenUrl);
+                        }
                     }
                     if !e.tags.is_empty() {
                         kit::kv_row(
                             ui,
                             "tags",
                             |ui| {
-                                ui.row().gap(6).show(|ui| {
+                                ui.row().gap(6).wrap().show(|ui| {
                                     for t in &e.tags {
                                         if kit::key_chip(ui, "", &format!("#{t}"), false) {
                                             acts.push(Act::Tag(t.clone()));
@@ -346,14 +456,12 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                             acts.push(Act::CopyOld(i));
                         }
                     }
-                    let line = ui.color(Token::BorderSubtle);
-                    let _ = line;
                     let created = wardlight_vault::time::to_rfc3339(e.created_at);
                     let updated = wardlight_vault::time::to_rfc3339(e.updated_at);
                     ui.row().pad(Sides { left: 0.0, right: 0.0, top: 14.0, bottom: 0.0 }).show(|ui| {
                         kit::mono(ui, format!("created {} · updated {}", &created[..10], &updated[..10]), 11.0, muted);
                     });
-                });
+            });
         });
     });
 }
@@ -361,14 +469,13 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
 fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
     let narrow = fit == Fit::Narrow;
     let mut confirm = o.pw.confirm_delete;
+    let mut discard = o.pw.confirm_discard;
     let Some(d) = o.pw.draft.as_mut() else { return };
+    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 18.0, bottom: 28.0 };
     kit::panel(ui, |ui| {
         ui.scroll("pw-edit").show(|ui| {
-            ui.column()
-                .fill_width()
-                .gap(14)
-                .pad(Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 18.0, bottom: 28.0 })
-                .show(|ui| {
+            kit::panel_column(ui, 760.0, pad, |ui| {
+                ui.column().fill_width().gap(14).show(|ui| {
                     ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
                         let fg = ui.color(Token::Foreground);
                         kit::text(ui, if d.is_new { "New password" } else { "Edit" }, TextRole::Heading2, None, fg);
@@ -379,21 +486,29 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                         if kit::key_chip(ui, "esc", "cancel", false) {
                             acts.push(Act::Cancel);
                         }
-                        if kit::key_chip(ui, if cfg!(target_os = "macos") { "⌘↵" } else { "Ctrl+↵" }, "save", true) {
+                        if kit::key_chip(ui, &kit::cmd("↵"), "save", true) {
                             acts.push(Act::Save);
                         }
                     });
                     let err = d.error.clone();
-                    ui.text_input(&mut d.entry.title).label("Title").placeholder("GitHub").error(err).fill_width().id("ed-title");
+                    let title_r = ui.text_input(&mut d.entry.title).label("Title").placeholder("GitHub").error(err).fill_width().id("ed-title").show();
+                    if d.focus > 0 {
+                        ui.request_focus(title_r.id);
+                        d.focus -= 1;
+                        ui.request_repaint_after(0.0);
+                    }
                     ui.text_input(&mut d.entry.username).label("Username").placeholder("name or email").fill_width().id("ed-user");
                     ui.row().fill_width().gap(8).align(Align::End).show(|ui| {
                         ui.column().fill_width().show(|ui| {
-                            ui.password_input(&mut d.password).label("Password").strength(true).fill_width().id("ed-pass");
+                            ui.password_input(&mut d.password).label("Password").fill_width().id("ed-pass");
                         });
                         if kit::key_chip(ui, &kit::cmd("G"), "generator", false) {
                             acts.push(Act::Generate);
                         }
                     });
+                    if !d.password.is_empty() {
+                        ui.row().gap(10).align(Align::Center).show(|ui| kit::strength_meter(ui, &d.password));
+                    }
                     ui.text_input(&mut d.entry.url).label("Website").placeholder("https://").fill_width().id("ed-url");
                     let totp_err = (!d.totp.trim().is_empty()).then(|| Totp::parse(&d.totp).err().map(|e| e.to_string())).flatten();
                     ui.text_input(&mut d.totp)
@@ -415,6 +530,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                     ui.text_area(&mut d.notes).label("Notes").rows(3, 10).fill_width();
                     ui.switch("Favorite", &mut d.entry.favorite);
                 });
+            });
         });
     });
     let title = d.entry.title.clone();
@@ -426,6 +542,9 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
         .show(|ui| {
             ui.row().fill_width().gap(8).show(|ui| {
                 ui.spacer();
+                if kit::key_chip(ui, "esc", "cancel", false) {
+                    ui.close_layer();
+                }
                 if ui.button("Delete").danger().clicked() {
                     do_delete = true;
                 }
@@ -435,8 +554,29 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
         acts.push(Act::Delete);
         confirm = false;
     }
+    let mut do_discard = false;
+    ui.dialog("discard-entry", &mut discard)
+        .title("Discard unsaved changes?")
+        .description("Your edits to this password haven't been saved yet.")
+        .width(400.0)
+        .show(|ui| {
+            ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
+                ui.spacer();
+                if kit::key_chip(ui, "esc", "keep editing", false) {
+                    ui.close_layer();
+                }
+                if ui.button("Discard").danger().clicked() {
+                    do_discard = true;
+                }
+            });
+        });
+    if do_discard {
+        acts.push(Act::ForceCancel);
+        discard = false;
+    }
     o.pw.confirm_delete = confirm;
-    if ui.key_pressed(Key::Escape) && !confirm {
+    o.pw.confirm_discard = discard;
+    if ui.key_pressed(Key::Escape) && !confirm && !discard {
         acts.push(Act::Cancel);
     }
     if ui.modifiers().command() && ui.key_pressed_cmd_enter() {
@@ -481,11 +621,13 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
             if ui.shortcut(Key::ArrowDown)
                 && let Some(&i) = idx.get(pos.map_or(0, |p| (p + 1).min(idx.len().saturating_sub(1))))
             {
+                o.pw.scroll_to_selected = true;
                 acts.push(Act::Select(o.vault.entries[i].id));
             }
             if ui.shortcut(Key::ArrowUp)
                 && let Some(&i) = idx.get(pos.map_or(0, |p| p.saturating_sub(1)))
             {
+                o.pw.scroll_to_selected = true;
                 acts.push(Act::Select(o.vault.entries[i].id));
             }
             for (key, act) in [
@@ -510,12 +652,23 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
 }
 
 fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
-    let copy = |ui: &mut Ui, app: &mut App, value: String, what: &str| {
+    let copy = |ui: &mut Ui, app: &mut App, value: String, what: &str, key: &'static str| {
         if value.is_empty() {
             return;
         }
         match app.copy(&value, what) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(o) = app.open_mut() {
+                    o.pw.copied = Some((key, now));
+                }
+                let title = format!("{} copied", what[..1].to_uppercase() + &what[1..]);
+                let toast = if app.settings.clipboard_clear_s > 0 {
+                    Toast::new(title).description(format!("Clears from the clipboard in {} s.", app.settings.clipboard_clear_s))
+                } else {
+                    Toast::new(title)
+                };
+                ui.toast(toast);
+            }
             Err(e) => ui.toast(Toast::new("Couldn't copy").description(e).danger()),
         }
     };
@@ -525,7 +678,9 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             if let Some(o) = app.open_mut() {
                 if o.pw.selected != Some(id) {
                     o.pw.reveal = false;
+                    o.pw.revealed_at = None;
                     o.pw.history_open = false;
+                    o.pw.copied = None;
                 }
                 o.pw.selected = Some(id);
                 o.pw.detail = true;
@@ -539,22 +694,22 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         }
         Act::CopyUser => {
             if let Some(e) = selected {
-                copy(ui, app, e.username.clone(), "username");
+                copy(ui, app, e.username.clone(), "username", "user");
             }
         }
         Act::CopyPass => {
             if let Some(e) = selected {
-                copy(ui, app, e.password.expose().to_owned(), "password");
+                copy(ui, app, e.password.expose().to_owned(), "password", "pass");
             }
         }
         Act::CopyCode => {
             if let Some(t) = selected.and_then(|e| Totp::parse(e.totp.expose()).ok()) {
-                copy(ui, app, t.now().0, "code");
+                copy(ui, app, t.now().0, "code", "code");
             }
         }
         Act::CopyOld(i) => {
             if let Some(h) = selected.and_then(|e| e.history.get(i).cloned()) {
-                copy(ui, app, h.password.expose().to_owned(), "old password");
+                copy(ui, app, h.password.expose().to_owned(), "old password", "old");
             }
         }
         Act::OpenUrl => {
@@ -572,9 +727,20 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
                 o.pw.shown_at = now;
             }
         }
+        Act::ClearFilters => {
+            if let Some(o) = app.open_mut() {
+                o.pw.folder = None;
+                o.pw.tag = None;
+                o.pw.filter = 0;
+                o.pw.query.clear();
+                o.pw.shown_at = now;
+            }
+        }
+        Act::Import => super::backups::start_import(app),
         Act::Reveal => {
             if let Some(o) = app.open_mut() {
                 o.pw.reveal = !o.pw.reveal;
+                o.pw.revealed_at = o.pw.reveal.then_some(now);
             }
         }
         Act::History => {
@@ -594,15 +760,26 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         Act::Edit => {
             if let (Some(e), Some(o)) = (selected, app.open_mut()) {
                 o.pw.draft = Some(Draft::of(&e, false));
+                o.pw.confirm_discard = false;
             }
         }
         Act::New => new_entry(app),
         Act::Generate => app.generator.show(true),
         Act::Cancel => {
-            if let Some(o) = app.open_mut()
-                && o.pw.draft.take().is_some_and(|d| d.is_new)
-            {
-                o.pw.selected = None;
+            if let Some(o) = app.open_mut() {
+                if o.pw.draft.as_ref().is_some_and(Draft::is_dirty) {
+                    o.pw.confirm_discard = true;
+                } else if o.pw.draft.take().is_some_and(|d| d.is_new) {
+                    o.pw.selected = None;
+                }
+            }
+        }
+        Act::ForceCancel => {
+            if let Some(o) = app.open_mut() {
+                o.pw.confirm_discard = false;
+                if o.pw.draft.take().is_some_and(|d| d.is_new) {
+                    o.pw.selected = None;
+                }
             }
         }
         Act::AskDelete => {

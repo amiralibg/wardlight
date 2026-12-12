@@ -110,11 +110,34 @@ fn band(ui: &mut Ui) {
 
 fn hints(ui: &mut Ui, items: &[&str]) {
     let c = ui.color(Token::TextMuted);
-    ui.row().gap(14).show(|ui| {
-        for s in items {
-            kit::mono(ui, *s, 11.0, c);
-        }
-    });
+    kit::mono(ui, items.join("  ·  "), 11.0, c);
+}
+
+fn lock_status_bar(ui: &mut Ui, path: &std::path::Path, demo: bool) {
+    let line = ui.color(Token::BorderSubtle);
+    let muted = ui.color(Token::TextMuted);
+    let core = kit::core(ui);
+    ui.begin(
+        Style {
+            dir: lumen_gpui::lumen_core::layout::Dir::Row,
+            width: Size::FILL,
+            height: Size::Fixed(28.0),
+            pad: Sides::xy(14.0, 0.0),
+            gap: 10.0,
+            align: Align::Center,
+            ..Style::default()
+        },
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        false,
+        Some(Box::new(move |cx, r| cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line))),
+    );
+    kit::status_dot(ui, core);
+    kit::mono(ui, if demo { "locked · demo vault" } else { "locked" }, 11.0, muted);
+    ui.spacer();
+    kit::mono(ui, super::keys::tilde(path), 11.0, muted);
+    ui.end();
 }
 
 pub fn unlock(ui: &mut Ui, app: &mut App) {
@@ -128,6 +151,9 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
     let ask = bio.is_some() && !busy && ui.window_focused() && matches!(&app.phase, Phase::Locked(f) if !f.bio_asked);
     let mut use_bio = false;
     let auto = app.settings.auto_lock_min;
+    let kdf_mib = app.vault_kdf_mib();
+    let vault_path = app.file.path().to_path_buf();
+    let demo = app.demo;
     let mut submit = false;
     let mut use_keychain = false;
     ui.column().fill().show(|ui| {
@@ -151,7 +177,11 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
                 );
                 let Phase::Locked(form) = &mut app.phase else { return };
                 let err = form.error.clone();
-                ui.password_input(&mut form.password).placeholder("Master password").error(err).disabled(busy).fill_width().id("master");
+                let r = ui.password_input(&mut form.password).placeholder("Master password").error(err).disabled(busy).fill_width().id("master").show();
+                if !form.focused_once && !busy {
+                    ui.request_focus(r.id.with("edit"));
+                    form.focused_once = true;
+                }
                 ui.row().fill_width().gap(8).show(|ui| {
                     ui.column().fill_width().show(|ui| {
                         if ui.button("Unlock").primary().full_width().loading(busy).disabled(busy).clicked() {
@@ -167,10 +197,12 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
                     }
                 });
                 let lock_hint = if auto == 0 { "auto-lock off".to_owned() } else { format!("auto-locks after {auto} min idle") };
-                hints(ui, &[&lock_hint, "argon2id · 64 MiB"]);
+                let kdf_hint = format!("argon2id · {kdf_mib} MiB");
+                hints(ui, &[&lock_hint, &kdf_hint]);
             });
         });
         band(ui);
+        lock_status_bar(ui, &vault_path, demo);
     });
     if ui.key_pressed(Key::Enter) && !busy {
         submit = true;
@@ -218,7 +250,19 @@ pub fn create(ui: &mut Ui, app: &mut App) {
                     );
                 });
                 let busy = form.job.is_some();
-                ui.password_input(&mut form.password).label("Master password").strength(true).disabled(busy).fill_width().id("new-master");
+                let r = ui.password_input(&mut form.password).label("Master password").disabled(busy).fill_width().id("new-master").show();
+                if !form.focused_once && !busy {
+                    ui.request_focus(r.id.with("edit"));
+                    form.focused_once = true;
+                }
+                if !form.password.is_empty() {
+                    let s = wardlight_vault::generator::strength(&form.password);
+                    ui.row().gap(10).align(Align::Center).show(|ui| {
+                        kit::strength_meter(ui, &form.password);
+                        let muted = ui.color(Token::TextMuted);
+                        kit::mono(ui, format!("· {}", s.label().to_lowercase()), 11.0, muted);
+                    });
+                }
                 let matches = !form.confirm.is_empty() && *form.confirm == *form.password;
                 let helper = if form.confirm.is_empty() {
                     ""

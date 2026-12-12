@@ -113,8 +113,36 @@ fn brand(st: &BarState) -> impl IntoElement {
         })
 }
 
+fn search_icon(color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b: Bounds<Pixels>, _, window: &mut Window, _| {
+            let o = b.center();
+            let mut p = PathBuilder::stroke(px(1.3));
+            // Circle approximated with 16 segments centered slightly up-left.
+            let (cx, cy, r) = (-1.2_f32, -1.2_f32, 4.2_f32);
+            for i in 0..=16 {
+                let a = i as f32 / 16.0 * std::f32::consts::TAU;
+                let pt = point(o.x + px(cx + a.cos() * r), o.y + px(cy + a.sin() * r));
+                if i == 0 {
+                    p.move_to(pt);
+                } else {
+                    p.line_to(pt);
+                }
+            }
+            p.move_to(point(o.x + px(cx + 3.1), o.y + px(cy + 3.1)));
+            p.line_to(point(o.x + px(5.2), o.y + px(5.2)));
+            if let Ok(path) = p.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(13.))
+}
+
 fn search(st: &BarState, on: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let cmd = if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" };
+    let icon_color: Hsla = c(st.chrome.muted).into();
     div()
         .id("palette-trigger")
         .flex()
@@ -136,6 +164,7 @@ fn search(st: &BarState, on: impl Fn(&mut Window, &mut App) + 'static) -> impl I
         .text_color(c(st.chrome.muted))
         .cursor_pointer()
         .hover(|d| d.border_color(c(st.chrome.field)))
+        .child(search_icon(icon_color))
         .child(if st.narrow { "Search" } else { "Go to anything, run any action" })
         .child(div().flex_1())
         .child(

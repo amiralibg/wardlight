@@ -80,7 +80,15 @@ impl Default for BackupSchedule {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeom {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemePref,
@@ -103,6 +111,8 @@ pub struct Settings {
     pub backup: BackupSchedule,
     /// Ask GitHub for new releases (shortly after launch, then every 6 h).
     pub check_updates: bool,
+    /// Remembered window position and size.
+    pub window: Option<WindowGeom>,
 }
 
 impl Default for Settings {
@@ -120,6 +130,7 @@ impl Default for Settings {
             biometric: false,
             backup: BackupSchedule::default(),
             check_updates: true,
+            window: None,
         }
     }
 }
