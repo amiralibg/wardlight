@@ -265,6 +265,7 @@ mod tests {
         assert_eq!(helper_socket(&args(&[&ours])), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_id_follows_from_the_key() {
         use std::process::{Command, Stdio};
@@ -299,6 +300,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_xpi_opens() {
         let d = tempfile::tempdir().unwrap();
