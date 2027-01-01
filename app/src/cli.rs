@@ -172,16 +172,10 @@ fn import_hosts(file: &Path, vf: &VaultFile, hosts: Vec<wardlight_vault::SshHost
         println!("Nothing written.");
         return Ok(());
     }
-    for mut h in hosts {
+    for h in hosts {
         match local.ssh_hosts.iter_mut().find(|x| x.alias == h.alias) {
             Some(slot) if same(slot, &h) => {}
-            Some(slot) => {
-                h.id = slot.id;
-                h.created_at = slot.created_at;
-                h.key_id = slot.key_id;
-                h.tags = slot.tags.clone();
-                *slot = h;
-            }
+            Some(slot) => *slot = h.replacing(slot),
             None => local.ssh_hosts.push(h),
         }
     }

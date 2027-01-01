@@ -130,7 +130,7 @@ pub fn dialog(ui: &mut Ui, app: &mut App) {
                 let on = ((bits / 15.0).round() as usize).clamp(1, 8);
                 kit::dither_meter(ui, 8, on, color, vec2(9.0, 9.0));
                 let muted = ui.color(Token::TextMuted);
-                kit::mono(ui, format!("{} bits · {}", bits.round() as u32, s.label().to_lowercase()), 11.0, muted);
+                kit::small(ui, format!("{}, {} bits", s.label(), bits.round() as u32), 11.0, muted);
             });
             if g.mode == 0 {
                 let mut len = g.pw.length as f32;

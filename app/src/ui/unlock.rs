@@ -1,10 +1,11 @@
-//! Unlock and first-run screens, with the ward animation and the dithered band.
+//! Unlock and first-run screens: the ward, over the night hills.
 
 use lumen_gpui::lumen_core::input::CursorIcon;
 use lumen_gpui::lumen_core::layout::{Size, Style};
 use lumen_gpui::lumen_core::ui::Sense;
-use lumen_gpui::lumen_core::{Align, Color, Justify, Key, Rect, Sides, TextRole, Token, Ui, vec2};
+use lumen_gpui::lumen_core::{Align, Color, Justify, Key, Mode, Sides, TextRole, Token, Ui, vec2};
 
+use super::scene::{self, Glass, Lamp, Ridge, Scene, Wire};
 use super::kit;
 use crate::state::{App, Phase, Ward};
 
@@ -76,138 +77,122 @@ fn ward(ui: &mut Ui, app: &mut App, size: f32) {
     );
 }
 
-/// A flat dithered band along the bottom: one color, one density, a
-/// stepped skyline edge. No gradients.
-fn band(ui: &mut Ui) {
-    let color = ui.color(Token::Accent).with_alpha(0.16);
-    ui.leaf(
-        Style { width: Size::FILL, ..Style::default() },
-        vec2(0.0, 90.0),
-        None,
-        Sense::NONE,
-        CursorIcon::Default,
-        Some(Box::new(move |cx, r| {
-            let w = r.width();
-            // Piecewise-linear ridge (fractions of the band height).
-            let ridge = [(0.0, 0.70), (0.14, 0.40), (0.30, 0.62), (0.48, 0.30), (0.66, 0.55), (0.82, 0.25), (1.0, 0.45)];
-            let h_at = |x: f32| {
-                let f = x / w;
-                let i = ridge.iter().position(|p| p.0 >= f).unwrap_or(ridge.len() - 1).max(1);
-                let (a, b) = (ridge[i - 1], ridge[i]);
-                let t = ((f - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-                a.1 + (b.1 - a.1) * t
-            };
-            let mut x = r.min.x;
-            while x < r.max.x {
-                let top = r.min.y + r.height() * h_at(x - r.min.x);
-                let top = (top / 4.0).floor() * 4.0;
-                kit::dither(cx.painter, Rect { min: vec2(x, top), max: vec2((x + 4.0).min(r.max.x), r.max.y) }, color);
-                x += 4.0;
-            }
-        })),
-    );
+/// The hills behind the lock screen, with a few lanterns. They aren't your
+/// servers (nothing is known while the vault is locked); they light when it
+/// opens.
+fn hills(ui: &Ui, w: f32, h: f32, lit: f32) -> Scene {
+    let dusk = ui.mode() == Mode::Light;
+    let ground = if dusk { Color::hex(0xE4E6F0) } else { Color::hex(0x080A12) };
+    let sky = if dusk { scene::sky(true) } else { [0x080A12, 0x0E1322, 0x1B2238].map(Color::hex) };
+    let ridges = (0..3)
+        .map(|i| {
+            let (a, b) = scene::ridge_colors(dusk, i, 3, ground);
+            let dim = |c: Color| if dusk { c } else { c.mix(ground, 0.35) };
+            Ridge { y: h * (0.69 + 0.105 * i as f32), roll: 19.0 - 2.0 * i as f32, len: 200.0 + 35.0 * i as f32, phase: 0.6 + 1.7 * i as f32, top: dim(a), bottom: dim(b) }
+        })
+        .collect();
+    let at = |x: f32, ridge: usize, size: f32| Lamp { x: x * w, ridge, post: 54.0 * size.max(0.9), size, glass: Glass::Lantern, lit, reach: 0.55, name: String::new(), sub: String::new(), hover: 0.0 };
+    let mut mac = at(0.16, 2, 1.1);
+    mac.glass = Glass::Mac { on: lit > 0.1 };
+    mac.lit = 0.0;
+    let lamps = vec![mac, at(0.30, 1, 1.0), at(0.17, 0, 0.85), at(0.43, 0, 0.8), at(0.78, 0, 0.95), at(0.625, 1, 1.0), at(0.85, 2, 1.1)];
+    let wires = [(0, 1), (1, 2), (2, 3), (3, 4), (1, 5), (5, 6)].into_iter().map(|(from, to)| Wire { from, to, lit, broken: false, sag: 20.0 }).collect();
+    Scene { sky, dusk, stars: if dusk { 0 } else { 70 }, star_depth: 0.24, ridges, lamps, wires }
 }
 
-fn hints(ui: &mut Ui, items: &[&str]) {
-    let c = ui.color(Token::TextMuted);
-    kit::mono(ui, items.join("  ·  "), 11.0, c);
-}
-
-fn lock_status_bar(ui: &mut Ui, path: &std::path::Path, demo: bool) {
-    let line = ui.color(Token::BorderSubtle);
-    let muted = ui.color(Token::TextMuted);
-    let core = kit::core(ui);
+/// Fills the window with the hills and centers `f` over them.
+fn over_hills(ui: &mut Ui, lit: f32, lift: f32, f: impl FnOnce(&mut Ui)) {
+    let size = ui.screen_size();
+    let scene = hills(ui, size.x, size.y, lit);
+    let st = ui.text_style(TextRole::Body);
     ui.begin(
-        Style {
-            dir: lumen_gpui::lumen_core::layout::Dir::Row,
-            width: Size::FILL,
-            height: Size::Fixed(28.0),
-            pad: Sides::xy(14.0, 0.0),
-            gap: 10.0,
-            align: Align::Center,
-            ..Style::default()
-        },
+        Style { width: Size::FILL, height: Size::FILL, align: Align::Center, justify: Justify::Center, pad: Sides { left: 16.0, right: 16.0, top: 0.0, bottom: size.y * lift }, ..Style::default() },
         None,
         Sense::NONE,
         CursorIcon::Default,
-        false,
-        Some(Box::new(move |cx, r| cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line))),
+        true,
+        Some(Box::new(move |cx, r| scene.paint(cx, r, &st, &st))),
     );
-    kit::status_dot(ui, core);
-    kit::mono(ui, if demo { "locked · demo vault" } else { "locked" }, 11.0, muted);
-    ui.spacer();
-    kit::mono(ui, super::keys::tilde(path), 11.0, muted);
+    f(ui);
     ui.end();
 }
 
 pub fn unlock(ui: &mut Ui, app: &mut App) {
-    // With fingerprint unlock on, the keychain key is only reachable through
-    // the sensor: no plain keychain button, even when the sensor is missing.
+    // With fingerprint unlock on, the saved key is only reachable through the
+    // sensor: no plain keychain button, even when the sensor is missing.
     let keychain = app.keychain_available() && !app.biometric_gate();
     let bio = app.biometric();
     let busy = matches!(app.ward, Ward::Deriving { .. } | Ward::Success { .. });
     let waiting = matches!(&app.phase, Phase::Locked(f) if f.bio.is_some());
     // Ask once by itself when the lock screen shows in a focused window.
     let ask = bio.is_some() && !busy && ui.window_focused() && matches!(&app.phase, Phase::Locked(f) if !f.bio_asked);
-    let mut use_bio = false;
-    let auto = app.settings.auto_lock_min;
-    let kdf_mib = app.vault_kdf_mib();
-    let vault_path = app.file.path().to_path_buf();
+    let now = ui.time();
+    let lit = match app.ward {
+        Ward::Success { since } => ((now - since) as f32 / 0.5).clamp(0.0, 1.0),
+        _ => 0.0,
+    };
     let demo = app.demo;
-    let mut submit = false;
-    let mut use_keychain = false;
-    ui.column().fill().show(|ui| {
-        ui.column().fill().align(Align::Center).justify(Justify::Center).show(|ui| {
-            ui.column().width(380.0).gap(14).align(Align::Center).show(|ui| {
-                ward(ui, app, 150.0);
-                let fg = ui.color(Token::Foreground);
-                let sub = ui.color(Token::TextSecondary);
-                kit::text(ui, "Wardlight is locked", TextRole::Heading2, None, fg);
-                kit::text(
-                    ui,
-                    match bio {
-                        _ if app.demo => "Demo vault. The password is wardlight-demo.".to_owned(),
-                        Some(k) if waiting => format!("Waiting for {}… or enter your master password.", k.label()),
-                        Some(k) => format!("Use {} or enter your master password.", k.label()),
-                        None => "Enter your master password.".to_owned(),
-                    },
-                    TextRole::Body,
-                    None,
-                    sub,
-                );
-                let Phase::Locked(form) = &mut app.phase else { return };
-                let err = form.error.clone();
-                let r = ui.password_input(&mut form.password).placeholder("Master password").error(err).disabled(busy).fill_width().id("master").show();
-                if !form.focused_once && !busy {
-                    ui.request_focus(r.id.with("edit"));
-                    form.focused_once = true;
+    let asking = app.unlock_for.clone();
+    let (mut submit, mut use_bio, mut use_keychain, mut not_now) = (false, false, false, false);
+    over_hills(ui, lit, 0.20, |ui| {
+        ui.column().width(330.0).gap(14).align(Align::Center).show(|ui| {
+            ward(ui, app, 168.0);
+            let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
+            let title = match bio {
+                Some(k) => k.unlock_phrase(),
+                None => "Unlock your vault".to_owned(),
+            };
+            ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 4.0 }).show(|ui| {
+                kit::centered(ui, title, TextRole::Heading1, fg, 330.0);
+                if let Some(who) = &asking {
+                    kit::centered(ui, format!("{who} is waiting for an SSH key"), TextRole::Body, sec, 330.0);
+                } else if demo {
+                    kit::centered(ui, "This is the demo. The password is wardlight-demo.", TextRole::Body, sec, 330.0);
                 }
-                ui.row().fill_width().gap(8).show(|ui| {
-                    ui.column().fill_width().show(|ui| {
-                        if ui.button("Unlock").primary().full_width().loading(busy).disabled(busy).clicked() {
-                            submit = true;
-                        }
-                    });
-                    if let Some(k) = bio {
-                        if ui.button(k.label()).icon("fingerprint").loading(waiting).disabled(busy || waiting).clicked() {
-                            use_bio = true;
-                        }
-                    } else if keychain && ui.button("From keychain").icon("key-round").disabled(busy).clicked() {
-                        use_keychain = true;
+            });
+            let Phase::Locked(form) = &mut app.phase else { return };
+            let err = form.error.clone();
+            let hint = if bio.is_some() { "or type your master password" } else { "Master password" };
+            let r = ui.password_input(&mut form.password).placeholder(hint).error(err).disabled(busy).fill_width().id("master").show();
+            if !form.focused_once && !busy {
+                ui.request_focus(r.id.with("edit"));
+                form.focused_once = true;
+            }
+            let typed = !form.password.is_empty();
+            ui.row().gap(8).show(|ui| {
+                if asking.is_some() && !busy && kit::key_chip(ui, "", "not now", false) {
+                    not_now = true;
+                }
+                if typed || busy || (bio.is_none() && !keychain) {
+                    if kit::key_chip(ui, if busy { "" } else { "↵" }, if busy { "unlocking…" } else { "unlock" }, true) && !busy {
+                        submit = true;
                     }
-                });
-                let lock_hint = if auto == 0 { "auto-lock off".to_owned() } else { format!("auto-locks after {auto} min idle") };
-                let kdf_hint = format!("argon2id · {kdf_mib} MiB");
-                hints(ui, &[&lock_hint, &kdf_hint]);
+                } else if let Some(k) = bio {
+                    if kit::button(ui, "use-bio", Some("fingerprint"), if waiting { "Waiting…" } else { k.label() }, "", false, false) && !waiting {
+                        use_bio = true;
+                    }
+                } else if kit::key_chip(ui, "", "unlock with the keychain", true) {
+                    use_keychain = true;
+                }
             });
         });
-        band(ui);
-        lock_status_bar(ui, &vault_path, demo);
     });
     if ui.key_pressed(Key::Enter) && !busy {
         submit = true;
     }
-    let now = ui.time();
+    if not_now {
+        if let Some(a) = &app.agent {
+            a.refuse_unlock();
+        }
+        app.unlock_for = None;
+    }
+    // Whoever was waiting may have given up.
+    if app.unlock_for.is_some() {
+        if !app.agent.as_ref().is_some_and(crate::agent::Agent::is_waiting) {
+            app.unlock_for = None;
+        }
+        ui.request_repaint_after(1.0);
+    }
     if use_keychain
         && !app.unlock_with_keychain(now)
         && let Phase::Locked(form) = &mut app.phase
@@ -223,9 +208,9 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
 
 pub fn create(ui: &mut Ui, app: &mut App) {
     let mut submit = false;
-    ui.column().fill().show(|ui| {
-        ui.column().fill().align(Align::Center).justify(Justify::Center).show(|ui| {
-            ui.column().width(440.0).gap(16).show(|ui| {
+    over_hills(ui, 0.0, 0.12, |ui| {
+        {
+            ui.column().width(400.0).gap(16).show(|ui| {
                 let fg = ui.color(Token::Foreground);
                 let sub = ui.color(Token::TextSecondary);
                 let Phase::Onboarding(form) = &mut app.phase else { return };
@@ -260,7 +245,7 @@ pub fn create(ui: &mut Ui, app: &mut App) {
                     ui.row().gap(10).align(Align::Center).show(|ui| {
                         kit::strength_meter(ui, &form.password);
                         let muted = ui.color(Token::TextMuted);
-                        kit::mono(ui, format!("· {}", s.label().to_lowercase()), 11.0, muted);
+                        kit::small(ui, s.label(), 11.0, muted);
                     });
                 }
                 let matches = !form.confirm.is_empty() && *form.confirm == *form.password;
@@ -291,10 +276,8 @@ pub fn create(ui: &mut Ui, app: &mut App) {
                 {
                     submit = true;
                 }
-                hints(ui, &["argon2id · 64 MiB", "xchacha20-poly1305", "3 rolling backups"]);
             });
-        });
-        band(ui);
+        }
     });
     if ui.key_pressed(Key::Enter) {
         submit = true;
@@ -302,5 +285,4 @@ pub fn create(ui: &mut Ui, app: &mut App) {
     if submit {
         app.start_create();
     }
-    let _ = Color::TRANSPARENT;
 }

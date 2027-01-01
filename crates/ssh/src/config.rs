@@ -118,9 +118,19 @@ fn quote(v: &str) -> String {
     if v.contains(char::is_whitespace) { format!("\"{v}\"") } else { v.to_owned() }
 }
 
-/// Renders Wardlight's block. `identity(host)` gives the IdentityFile path
-/// for a host's linked vault key, if its key file has been written.
-pub fn render_block(hosts: &[SshHost], identity: impl Fn(&SshHost) -> Option<String>) -> String {
+/// How `ssh` gets at the vault key a host is linked to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Identity {
+    /// A private key file on disk.
+    File(String),
+    /// Wardlight's agent. `public` is the public key file that tells `ssh`
+    /// which of the agent's keys to use, so a server never sees the others.
+    Agent { socket: String, public: String },
+}
+
+/// Renders Wardlight's block. `identity(host)` says how `ssh` reaches the
+/// host's linked vault key.
+pub fn render_block(hosts: &[SshHost], identity: impl Fn(&SshHost) -> Option<Identity>) -> String {
     let mut s = String::new();
     s.push_str(BEGIN_LINE);
     s.push('\n');
@@ -135,8 +145,15 @@ pub fn render_block(hosts: &[SshHost], identity: impl Fn(&SshHost) -> Option<Str
         if h.port != 22 && h.port != 0 {
             s.push_str(&format!("    Port {}\n", h.port));
         }
-        if let Some(id) = identity(h).or_else(|| h.identity_file.clone()) {
-            s.push_str(&format!("    IdentityFile {}\n", quote(&id)));
+        if let Some(id) = identity(h).or_else(|| h.identity_file.clone().map(Identity::File)) {
+            let file = match &id {
+                Identity::File(f) => f,
+                Identity::Agent { socket, public } => {
+                    s.push_str(&format!("    IdentityAgent {}\n", quote(socket)));
+                    public
+                }
+            };
+            s.push_str(&format!("    IdentityFile {}\n", quote(file)));
             s.push_str("    IdentitiesOnly yes\n");
         }
         if !h.jump_host.is_empty() {
@@ -252,6 +269,11 @@ impl Pending {
     pub fn total(&self) -> usize {
         self.added.len() + self.changed.len() + self.removed.len()
     }
+}
+
+/// Has Wardlight's block been written to this config?
+pub fn has_block(existing: &str) -> bool {
+    existing.lines().any(|l| l.trim_start().starts_with(BEGIN))
 }
 
 /// Compares the hosts in `existing`'s managed block with those in `block`.
@@ -371,11 +393,19 @@ Host *
         h.port = 2200;
         h.jump_host = "bastion".into();
         h.options = vec![("RemoteCommand".into(), "tmux new -A".into())];
-        let b = render_block(&[h], |_| Some("~/.ssh/wardlight/deploy".into()));
+        let b = render_block(&[h], |_| Some(Identity::File("~/.ssh/wardlight/deploy".into())));
         assert!(b.contains("    Port 2200\n"));
         assert!(b.contains("    IdentityFile ~/.ssh/wardlight/deploy\n    IdentitiesOnly yes\n"));
         assert!(b.contains("    ProxyJump bastion\n"));
         assert!(b.contains("    RemoteCommand \"tmux new -A\"\n"));
+    }
+
+    #[test]
+    fn agent_keys_name_the_socket_and_the_public_key() {
+        let b = render_block(&[host("prod", "10.0.0.1")], |_| {
+            Some(Identity::Agent { socket: "~/.ssh/wardlight.sock".into(), public: "~/.ssh/wardlight/deploy.pub".into() })
+        });
+        assert!(b.contains("    IdentityAgent ~/.ssh/wardlight.sock\n    IdentityFile ~/.ssh/wardlight/deploy.pub\n    IdentitiesOnly yes\n"), "{b}");
     }
 
     #[test]

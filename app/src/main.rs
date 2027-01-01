@@ -7,13 +7,17 @@
 //! wardlight import passwords.csv                  # merge a browser export (see cli.rs)
 //! ```
 
+mod agent;
 mod backdrop;
 mod biometric;
 mod cli;
 mod clip;
 mod config;
 mod demo;
+mod desktop;
+mod enclave;
 mod keychain;
+mod live;
 mod pick;
 mod sleep;
 mod state;
@@ -23,23 +27,46 @@ mod ui;
 mod util;
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
-    App as GpuiApp, ExternalPaths, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    AnyWindowHandle, App as GpuiApp, ExternalPaths, KeyBinding, Menu, MenuItem, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
     ParentElement, Render, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, rgba, size,
+    WindowKind, WindowOptions, canvas, div, point, prelude::FluentBuilder, px, rgb, rgba, size,
 };
 use lumen_gpui::LumenView;
 use lumen_gpui::lumen_core::Mode;
 
+use agent::{Agent, Answer, Event};
 use config::{Paths, ThemePref, WindowGeom};
+use desktop::Call;
 use state::App;
 use titlebar::{BarState, Variant};
+use ui::approve::Approve;
+use ui::quick::Quick;
 
 struct Shell {
+    /// The agent's prompts waiting for the approval window, which shows one
+    /// at a time.
+    asks: VecDeque<agent::Prompt>,
+    approve: Option<(AnyWindowHandle, Entity<LumenView<Approve>>, Subscription)>,
+    quick: Option<(AnyWindowHandle, Entity<LumenView<Quick>>, Vec<Subscription>)>,
+    /// Open quick access once the vault is unlocked, and put the main window
+    /// away again if it was hidden.
+    quick_next: Option<bool>,
+    /// The main window is off the screen.
+    hidden: bool,
+    desktop: desktop::Desktop,
+    quick_key: config::QuickKey,
+    _events: Vec<Task<()>>,
+    /// The same ones the app has.
+    live: live::Live,
+    tunnels: live::Tunnels,
     panel: Entity<LumenView<App>>,
     variant: Variant,
     activity: Rc<Cell<Instant>>,
@@ -111,7 +138,8 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
     let translucent = app.settings.translucent;
     backdrop::apply(window, translucent, mode.map(|m| m == Mode::Dark));
     cx.new(|cx| {
-        let view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default(), translucent));
+        let mut view = LumenView::new(app, ui::root, window, cx).look(ui::ward_look(Default::default(), translucent));
+        ui::brands::load(view.ui());
         // Translucent: lumen leaves its background clear and the shell paints
         // a see-through one over the blurred desktop.
         let view = if translucent { view.transparent() } else { view };
@@ -123,7 +151,7 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
 }
 
 impl Shell {
-    fn new(app: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(app: App, events: Option<UnboundedReceiver<Event>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = app.activity.clone();
         biometric::set_parent(window);
         let last_geom = app.settings.window;
@@ -138,13 +166,57 @@ impl Shell {
             }
         });
         panel.read(cx).focus_handle().focus(window);
+        let quick_key = panel.read(cx).state().settings.quick_key;
+        let (desktop, mut calls, error) = desktop::start(quick_key);
+        panel.update(cx, |p, cx| p.update(cx, |app| app.quick_error = error));
+        let mut tasks = vec![cx.spawn_in(window, async move |this, cx| {
+            while let Some(c) = calls.next().await {
+                if this.update_in(cx, |shell, window, cx| shell.call(c, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })];
+        if let Some(mut events) = events {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Some(e) = events.next().await {
+                    if this.update_in(cx, |shell, window, cx| shell.agent_event(e, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        // Closing the window puts it away; ssh can still ask for keys.
+        if desktop::STAYS {
+            let me = cx.weak_entity();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = me.update(cx, |shell, _| shell.put_away(window));
+                false
+            });
+        }
         // Quitting (⌘Q, the menu, the last window closing) locks first: the
         // vault and key are dropped and our clipboard copy is cleared.
         let quit = cx.on_app_quit(|shell, cx| {
-            shell.panel.update(cx, |p, cx| p.update(cx, |app| app.lock()));
+            shell.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    app.lock();
+                    // Closes the tunnels and removes the agent's socket.
+                    app.tunnels.close_all();
+                    app.agent = None;
+                })
+            });
             async {}
         });
         Self {
+            asks: VecDeque::new(),
+            approve: None,
+            quick: None,
+            quick_next: None,
+            hidden: false,
+            desktop,
+            quick_key,
+            _events: tasks,
+            live: panel.read(cx).state().live.clone(),
+            tunnels: panel.read(cx).state().tunnels.clone(),
             panel,
             variant: Variant::detect(),
             activity,
@@ -165,8 +237,233 @@ impl Shell {
             if panel.read(cx).state().pick.is_some() {
                 shell.pick(window, cx);
             }
+            if panel.read(cx).state().is_open()
+                && let Some(was_hidden) = shell.quick_next.take()
+            {
+                if was_hidden {
+                    shell.put_away(window);
+                }
+                shell.open_quick(window, cx);
+            }
+            // Locking takes the open request with it.
+            if !panel.read(cx).state().is_open() {
+                shell.close_quick(cx);
+                for p in shell.asks.drain(..) {
+                    p.answer(Answer::Deny);
+                }
+                if let Some((_, view, _)) = &shell.approve {
+                    view.read(cx).state().prompt.answer(Answer::Deny);
+                    shell.close_approve(cx);
+                }
+            }
+            let want = panel.read(cx).state().settings.quick_key;
+            if want != shell.quick_key {
+                shell.quick_key = want;
+                let error = shell.desktop.set_key(want).err();
+                panel.update(cx, |p, cx| p.update(cx, |app| app.quick_error = error));
+            }
             cx.notify();
         })
+    }
+
+    fn put_away(&mut self, window: &mut Window) {
+        desktop::hide(window);
+        self.hidden = true;
+    }
+
+    fn bring_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.activate(true);
+        desktop::show(window);
+        self.hidden = false;
+        self.panel.read(cx).focus_handle().focus(window);
+        self.panel.update(cx, |p, cx| p.refresh(cx));
+    }
+
+    fn call(&mut self, c: Call, window: &mut Window, cx: &mut Context<Self>) {
+        match c {
+            Call::Show => self.bring_back(window, cx),
+            Call::Lock => self.panel.update(cx, |p, cx| p.update(cx, |app| app.lock())),
+            Call::Quit => cx.quit(),
+            Call::Quick if self.quick.is_some() => self.close_quick(cx),
+            Call::Quick if self.panel.read(cx).state().is_open() => self.open_quick(window, cx),
+            Call::Quick => {
+                self.quick_next = Some(self.hidden);
+                self.ask_to_unlock(window, cx);
+            }
+        }
+    }
+
+    /// The lock screen, in front, with a fresh fingerprint prompt.
+    fn ask_to_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bring_back(window, cx);
+        self.panel.update(cx, |p, cx| {
+            p.update(cx, |app| {
+                if let state::Phase::Locked(f) = &mut app.phase {
+                    f.bio_asked = false;
+                }
+            })
+        });
+    }
+
+    fn agent_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            Event::Unlock { app: who } => {
+                // It may have been unlocked, or given up, in the meantime.
+                let s = self.panel.read(cx).state();
+                if s.is_open() || !s.agent.as_ref().is_some_and(Agent::is_waiting) {
+                    return;
+                }
+                self.panel.update(cx, |p, cx| p.update(cx, |app| app.unlock_for = Some(who)));
+                self.ask_to_unlock(window, cx);
+            }
+            Event::Approve(p) => {
+                self.asks.push_back(p);
+                self.next_ask(cx);
+            }
+        }
+    }
+
+    fn dress(&self, cx: &Context<Self>) -> (ui::quick::Dress, Option<Mode>) {
+        let s = &self.panel.read(cx).state().settings;
+        let mode = match s.theme {
+            ThemePref::System => None,
+            ThemePref::Light => Some(Mode::Light),
+            ThemePref::Dark => Some(Mode::Dark),
+        };
+        (ui::quick::Dress { look: s.look, accent: s.accent }, mode)
+    }
+
+    /// Shows the next approval, unless one is up or it was answered by an
+    /// earlier one (git opens several connections at once).
+    fn next_ask(&mut self, cx: &mut Context<Self>) {
+        if self.approve.is_some() {
+            return;
+        }
+        let Some(prompt) = self.asks.pop_front() else { return };
+        let s = self.panel.read(cx).state();
+        if s.agent.as_ref().is_some_and(|a| a.already_allowed(&prompt)) {
+            prompt.answer(Answer::Once);
+            return self.next_ask(cx);
+        }
+        let sensor = if s.settings.biometric { biometric::kind().map(|k| k.label()) } else { None };
+        let (dress, mode) = self.dress(cx);
+        let state = Approve { dress, remember: prompt.can_remember, prompt, sensor, wants_finger: false, checking: false, error: None, opened: None, answer: None };
+        let Some((handle, view)) = small_window(state, ui::approve::view, ui::approve::SIZE, 0.30, mode, cx) else { return };
+        let watch = cx.observe(&view, |shell, view, cx| {
+            let v = view.read(cx).state();
+            if let Some(a) = v.answer {
+                v.prompt.answer(a);
+                shell.close_approve(cx);
+            } else if v.wants_finger {
+                shell.check_finger(&view, cx);
+            }
+        });
+        self.approve = Some((handle, view, watch));
+    }
+
+    fn check_finger(&mut self, view: &Entity<LumenView<Approve>>, cx: &mut Context<Self>) {
+        let mut reason = String::new();
+        view.update(cx, |v, cx| {
+            v.update(cx, |a| {
+                a.wants_finger = false;
+                a.checking = true;
+                a.error = None;
+                let what = a.prompt.title.trim_end_matches('?');
+                // macOS: "Wardlight is trying to sign in to prod for Ghostty."
+                reason = format!("{}{} for {}", what[..1].to_lowercase(), &what[1..], a.prompt.app);
+            })
+        });
+        let check = cx.background_executor().spawn(async move { biometric::verify(&reason) });
+        let view = view.downgrade();
+        cx.spawn(async move |_, cx| {
+            let out = check.await;
+            let _ = view.update(cx, |v, cx| {
+                v.update(cx, |a| {
+                    a.checking = false;
+                    match out {
+                        biometric::Outcome::Verified => a.answer = Some(a.yes()),
+                        biometric::Outcome::Cancelled => {}
+                        biometric::Outcome::Failed(e) => a.error = Some(e),
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn close_approve(&mut self, cx: &mut Context<Self>) {
+        let Some((handle, _, _)) = self.approve.take() else { return };
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+        self.next_ask(cx);
+    }
+
+    fn open_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activity.set(Instant::now());
+        let app = self.panel.read(cx).state();
+        let terminal = app.settings.terminal.terminal().resolve().name();
+        let rows = ui::palette::rows(app, "", true);
+        let (dress, mode) = self.dress(cx);
+        let size = (ui::quick::WIDTH, 58.0 + ui::quick::MAX_LIST + 44.0);
+        let Some((handle, view)) = small_window(Quick::new(dress, terminal, rows), ui::quick::view, size, 0.24, mode, cx) else { return };
+        let watch = cx.observe_in(&view, window, |shell, view, window, cx| {
+            shell.activity.set(Instant::now());
+            let q = view.read(cx).state();
+            if let Some((item, choice)) = q.chosen {
+                shell.close_quick(cx);
+                shell.quick_choice(item, choice, window, cx);
+            } else if q.dismissed {
+                shell.close_quick(cx);
+            } else if q.query != q.answered {
+                let rows = ui::palette::rows(shell.panel.read(cx).state(), &q.query, true);
+                view.update(cx, |v, cx| v.update(cx, |q| q.answer(rows)));
+            }
+        });
+        // Clicking elsewhere puts it away.
+        let inside = view.clone();
+        let blur = handle
+            .update(cx, |_, window, cx| {
+                inside.update(cx, |_, cx| {
+                    cx.observe_window_activation(window, |v: &mut LumenView<Quick>, window, cx| {
+                        if !window.is_window_active() {
+                            v.update(cx, |q| q.dismissed = true);
+                        }
+                    })
+                })
+            })
+            .ok();
+        self.quick = Some((handle, view, std::iter::once(watch).chain(blur).collect()));
+    }
+
+    fn close_quick(&mut self, cx: &mut Context<Self>) {
+        let Some((handle, _, _)) = self.quick.take() else { return };
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
+    }
+
+    fn quick_choice(&mut self, item: ui::palette::Item, choice: ui::palette::Choice, window: &mut Window, cx: &mut Context<Self>) {
+        use ui::palette::{Choice, Item, copy};
+        let choice = match (item, choice) {
+            (Item::Entry(_) | Item::Key(_), Choice::Main | Choice::Connect) => Choice::CopyPassword,
+            (Item::Host(_), Choice::Main) => Choice::Connect,
+            (_, c) => c,
+        };
+        let mut front = false;
+        self.panel.update(cx, |p, cx| {
+            p.update(cx, |app| {
+                if let (Item::Host(id), Choice::Connect) = (item, choice) {
+                    // Setting up the SSH config the first time needs the window.
+                    front = !ui::connect(app, id);
+                } else {
+                    copy(app, item, choice);
+                }
+            })
+        });
+        if front {
+            self.bring_back(window, cx);
+        }
     }
 
     /// Runs a file dialog the view asked for. Dialogs run here, outside the
@@ -240,6 +537,23 @@ impl Shell {
             cx.quit();
             return;
         }
+        let on_servers = !self.hidden && window.is_window_active() && self.panel.read(cx).state().open().is_some_and(|o| o.section == state::Section::SshHosts);
+        let watching = on_servers || self.quick.is_some();
+        let news = watching && self.panel.read(cx).state().open().is_some_and(|o| self.live.tick(&o.vault.ssh_hosts, on_servers));
+        let ended = self.tunnels.ended();
+        if !ended.is_empty() {
+            self.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    for (id, why) in ended {
+                        let name = app.open().and_then(|o| o.vault.ssh_hosts.iter().flat_map(|h| &h.tunnels).find(|t| t.id == id)).map_or("A tunnel".into(), |t| t.name.clone());
+                        app.notices.push((format!("{name} closed"), why));
+                    }
+                })
+            });
+        }
+        if news && !self.hidden {
+            self.panel.update(cx, |p, cx| p.refresh(cx));
+        }
         let (i0, w0) = self.clocks;
         let mono = i0.elapsed();
         let wall = SystemTime::now().duration_since(w0).unwrap_or_default();
@@ -302,6 +616,7 @@ impl Render for Shell {
             },
             move |_, cx| p2.update(cx, |p, cx| p.update(cx, |app| app.lock())),
         );
+        let mac = self.variant == Variant::Mac;
         let act = self.activity.clone();
         let act_keys = self.activity.clone();
         div()
@@ -341,7 +656,13 @@ impl Render for Shell {
                 shell.panel.read(cx).focus_handle().focus(window);
             }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|shell, _: &CloseWindow, window, _| if desktop::STAYS { shell.put_away(window) } else { window.remove_window() }))
+            // The strip along the top is the title bar (macOS drags it).
+            .on_mouse_down(gpui::MouseButton::Left, move |e, window, _| {
+                if mac && e.click_count == 2 && e.position.y < px(20.) {
+                    window.titlebar_double_click();
+                }
+            })
             .on_action(cx.listener(|shell, _: &CheckForUpdates, _, cx| {
                 shell.panel.update(cx, |p, cx| p.update(cx, |app| app.updater.check_now()));
             }))
@@ -359,7 +680,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &NewItem, _, cx| {
                 shell.panel.update(cx, |p, cx| {
-                    p.update(cx, |app| ui::trigger_new(app))
+                    p.update(cx, ui::trigger_new)
                 });
             }))
             .on_action(cx.listener(|shell, _: &OpenGenerator, _, cx| {
@@ -376,7 +697,7 @@ impl Render for Shell {
                 shell.panel.update(cx, |p, cx| p.update(cx, |app| app.palette = app.is_open()));
                 shell.panel.read(cx).focus_handle().focus(window);
             }))
-            .child(bar)
+            .when(!mac, |d| d.child(bar))
             .child(div().flex_1().min_h_0().child(self.panel.clone()))
             .when_some(titlebar::resize_edges(window), |d, edges| d.child(edges))
     }
@@ -441,7 +762,18 @@ fn main() {
     sleep::install();
     let variant = Variant::detect();
     let saved_geom = if demo || window_arg.is_some() { None } else { config::Settings::load(&paths.settings).window };
-    lumen_gpui::application().run(move |cx: &mut GpuiApp| {
+    // At login: locked, and without the window.
+    let background = desktop::STAYS && args.iter().any(|a| a == "--background");
+    let reopen: Rc<std::cell::RefCell<Option<gpui::WindowHandle<Shell>>>> = Rc::default();
+    let app = lumen_gpui::application();
+    // The Dock icon brings a hidden window back.
+    let again = reopen.clone();
+    app.on_reopen(move |cx| {
+        if let Some(h) = *again.borrow() {
+            let _ = h.update(cx, |shell, window, cx| shell.bring_back(window, cx));
+        }
+    });
+    app.run(move |cx: &mut GpuiApp| {
         menus(cx);
         // One window: closing it quits (and locks).
         cx.on_window_closed(|cx| {
@@ -459,7 +791,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Wardlight".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(12.))),
+                traffic_light_position: Some(point(px(20.), px(19.))),
             }),
             // Linux: ask the compositor to let us draw the decorations.
             window_decorations: Some(WindowDecorations::Client),
@@ -467,13 +799,27 @@ fn main() {
             app_id: Some("wardlight".into()),
             ..Default::default()
         };
-        let _ = variant;
         let window = cx.open_window(options, |window, cx| {
             let mut app = App::new(paths.clone(), demo);
+            app.mac_chrome = variant == Variant::Mac;
+            if demo {
+                app.live = demo::live();
+            }
+            let mut events = None;
+            if app.settings.ssh_agent {
+                match Agent::start(&paths.ssh) {
+                    Ok((a, rx)) => {
+                        app.agent = Some(a);
+                        events = Some(rx);
+                    }
+                    Err(e) => app.agent_error = Some(e),
+                }
+            }
             if let Some(o) = &open_at {
                 let (section, extra) = o.split_once(':').unwrap_or((o.as_str(), ""));
                 app.open_at = state::Section::ALL.into_iter().find(|s| s.slug().replace(' ', "-") == section || s.name().eq_ignore_ascii_case(section));
                 app.auto_write = extra == "write";
+                app.open_host = (!extra.is_empty()).then(|| extra.to_owned());
                 if let Some(q) = extra.strip_prefix("palette") {
                     app.palette = true;
                     app.palette_query = q.trim_start_matches('=').to_owned();
@@ -482,9 +828,16 @@ fn main() {
                     app.generator.show(false);
                 }
                 app.picked = import_arg.clone().map(|p| (state::PickFor::BackupImport, Some(p)));
-                app.auto_unlock(demo::PASSWORD);
+                if section != "locked" {
+                    app.auto_unlock(demo::PASSWORD);
+                }
             }
-            cx.new(|cx| Shell::new(app, window, cx))
+            let quick = open_at.as_deref() == Some("quick");
+            cx.new(|cx| {
+                let mut shell = Shell::new(app, events, window, cx);
+                shell.quick_next = quick.then_some(false);
+                shell
+            })
         });
         match window {
             Err(e) => {
@@ -494,6 +847,10 @@ fn main() {
             // macOS may snap a new window into a remembered tile; screenshot
             // mode sets its size again once that has happened.
             Ok(handle) => {
+                if background {
+                    let _ = handle.update(cx, |shell, window, _| shell.put_away(window));
+                }
+                *reopen.borrow_mut() = Some(handle);
                 if let Some(sz) = window_arg {
                     cx.spawn(async move |cx| {
                         cx.background_executor().timer(Duration::from_millis(1200)).await;
@@ -503,6 +860,52 @@ fn main() {
                 }
             }
         }
-        cx.activate(true);
+        if !background {
+            cx.activate(true);
+        }
     });
+}
+
+/// A small window over other apps: quick access and approvals. It takes the
+/// keyboard without bringing Wardlight's main window forward.
+fn small_window<S: 'static>(
+    state: S,
+    draw: impl FnMut(&mut lumen_gpui::lumen_core::Ui, &mut S) + 'static,
+    (w, h): (f32, f32),
+    top: f32,
+    mode: Option<Mode>,
+    cx: &mut GpuiApp,
+) -> Option<(AnyWindowHandle, Entity<LumenView<S>>)> {
+    let display = cx.primary_display()?;
+    let area = display.bounds();
+    let at = point(area.origin.x + (area.size.width - px(w)) / 2.0, area.origin.y + area.size.height * top);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(at, size(px(w), px(h))))),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: Some(display.id()),
+        window_background: gpui::WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let mut made = None;
+    let handle = cx
+        .open_window(options, |window, cx| {
+            let view = cx.new(|cx| {
+                let mut v = LumenView::new(state, draw, window, cx).transparent();
+                ui::brands::load(v.ui());
+                match mode {
+                    Some(m) => v.mode(m),
+                    None => v,
+                }
+            });
+            view.read(cx).focus_handle().focus(window);
+            made = Some(view.clone());
+            view
+        })
+        .map_err(|e| eprintln!("wardlight: couldn't open a window: {e}"))
+        .ok()?;
+    Some((handle.into(), made?))
 }

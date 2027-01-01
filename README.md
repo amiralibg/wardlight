@@ -32,27 +32,35 @@
 
 ## What it does
 
-- **Passwords** with folders, tags, favorites, search, password history, a
-  strength meter and a "reused" warning.
-- **One-time codes** (TOTP) next to the password, with a countdown ring.
-- **SSH keys**: generate ed25519 or RSA 4096, import your existing OpenSSH
-  keys (with their passphrase), copy the public key, export the private key
-  encrypted with a passphrase and `0600` permissions.
-- **SSH hosts**: aliases, users, ports, jump hosts and options, linked to a
-  vault key. Copy the `ssh` command, open it in your terminal, import the
-  hosts already in `~/.ssh/config`, and write them back into a managed block,
-  previewed as a diff first.
+- **Logins** with folders, tags, favorites, search and password history, with
+  the one-time code front and center. Weak and reused passwords are listed
+  under Health. Site marks ship with the app, so it never contacts a site for
+  an icon.
+- **SSH without key files.** Wardlight is an SSH agent: `ssh`, `git`, `scp`
+  and the rest get signatures from the keys in your vault, and the keys never
+  touch the disk. The first time an app uses a key, Wardlight says which app,
+  which key and which server, and asks (with Touch ID if you like). Each key
+  can ask once per app, every time, or never.
+- **Servers** as a map you can read at a glance: who answers, what you're
+  connected to, and what goes through which jump host. Connect in Ghostty,
+  iTerm or Terminal, switch on tunnels, run saved commands, and keep the sudo
+  password one click away. Once set up, your `~/.ssh/config` follows the
+  vault, so `ssh prod-db` works in any terminal.
+- **Quick access** (macOS): `⇧⌘ Space` from any app, type a few letters, and
+  Return copies the password or connects to the server.
+- **SSH keys**: generate ed25519 or RSA 4096, or import OpenSSH keys you
+  already have. Export one encrypted with a passphrase when you must.
 - **Backups**: scheduled encrypted backups with a timeline, encrypted exports
   (with your master password or one of their own), and imports from a backup,
   Bitwarden or any CSV with a review of what's new, changed and identical
   before anything is written. Drop a file on the window to start.
-- **Keyboard first**: every action has a key shown next to it (`C copy`,
-  `T code`, `E edit`), and `⌘K` finds anything.
+- **Keyboard first**: every action shows its key, and `⌘K` finds anything.
 - **Careful with secrets**: copied passwords clear from the clipboard after
   30 seconds (only if they're still what Wardlight put there), the vault locks
   after 10 idle minutes and when the computer sleeps, and private keys never
-  touch the disk unless you export them. With "remember this device" on, you
-  can unlock with Touch ID, Windows Hello or your fingerprint reader (fprintd).
+  touch the disk unless you export them. On a Mac, Touch ID unlock is enforced
+  by the Secure Enclave: the saved vault key can't be opened without your
+  finger. Windows Hello and fingerprint readers (fprintd) work too.
 - **Translucent window** (Settings → Appearance): the desktop shows through
   the sidebar and lists, blurred, like a native Mac app. Acrylic on Windows,
   compositor blur on Linux.
@@ -147,7 +155,7 @@ the export (`about:logins` → ⋯ → Export passwords…) and runs the import.
 ### SSH hosts from your shell history
 
 `wardlight import` also reads SSH config files: each `Host` becomes an SSH
-host, matched by alias like **SSH Hosts → import**. To bring in the servers
+host, matched by alias like **Servers → import**. To bring in the servers
 you've been typing `ssh user@host` for:
 
 ```sh
@@ -159,20 +167,54 @@ wardlight import history-hosts.conf
 and fish history (terminals like Ghostty keep none of their own) and keeps the
 users you connect as at least twice per host (`--min-uses`).
 
+## How the SSH agent works
+
+Wardlight listens on `~/.ssh/wardlight.sock`. **Servers → Set up** adds a
+block to `~/.ssh/config` with an entry per server:
+
+```text
+Host prod-db
+    HostName 10.20.0.31
+    User postgres
+    IdentityAgent ~/.ssh/wardlight.sock
+    IdentityFile ~/.ssh/wardlight/deploy-2026.pub
+    IdentitiesOnly yes
+    ProxyJump bastion
+```
+
+The `.pub` file is the public half, which tells `ssh` which key to ask for. To
+use the agent for something that isn't in the vault, such as GitHub, add the
+same three lines to your own entry.
+
+The request names the app behind `ssh` from its parent processes, and the
+server from the host key that OpenSSH 8.9 and newer pass to agents. A request
+that arrives over a forwarded connection says so and always asks. If the vault
+is locked, `ssh` waits up to 90 seconds while you unlock it.
+
+Keep Wardlight running for this: closing the window on a Mac leaves it in the
+menu bar, and Settings can open it when you log in. The agent isn't available
+on Windows yet.
+
+Servers are checked for an answer when you look at them, at most every five
+minutes each. A check is one connection that reads the SSH greeting, which
+some servers log.
+
 ## Keyboard
 
 | Key | Action |
 | --- | --- |
+| `⇧⌘ Space` | Quick access, from any app (macOS) |
 | `⌘K` | Go to anything, run any action |
-| `⌘1` `⌘2` `⌘3` `⌘4` `⌘,` | Passwords, SSH Keys, SSH Hosts, Backups, Settings |
-| `⌘N` | New password, key or host (depends on the screen) |
+| `⌘1` `⌘2` `⌘3` `⌘4` `⌘,` | Logins, Servers, SSH keys, Backups, Settings |
+| `⌘N` | New login, server or key (depends on the screen) |
 | `⌘F` | Search the list |
 | `⌘L` | Lock |
 | `↑` `↓` | Move through the list |
-| `C` `U` `T` | Copy password, username, one-time code |
-| `R` `E` `F` | Reveal, edit, favorite |
-| `P` `X` | Copy public key, export private key (SSH Keys) |
-| `↵` `C` `W` | Open in terminal, copy command, write config (SSH Hosts) |
+| `↵` | Open the site with the password copied; connect to the server |
+| `C` `U` `T` | Copy password (or the ssh command), username, one-time code |
+| `R` `E` `F` `H` | Show, edit, favorite, history |
+| `M` `W` | Map or list, SSH config (Servers) |
+| `P` `F` `X` | Copy public key, copy fingerprint, export (SSH keys) |
 
 On Windows and Linux, `⌘` is `Ctrl`.
 
@@ -227,7 +269,9 @@ is in [`crates/vault`](crates/vault).
 - [x] Backups: scheduled backups, encrypted and plain exports, import with review (merge or replace)
 - [x] Settings: theme, look, accent, auto-lock, clipboard time, remember this device, change the master password, backup schedule
 - [x] Password generator (⌘G) and the `⌘K` palette across passwords, hosts, keys and actions
-- [ ] Loading vault keys into `ssh-agent` (today, export a key so ssh can use it)
+- [x] An SSH agent for the vault's keys, with an approval per app (macOS and Linux)
+- [x] Server map, tunnels and saved commands; quick access from any app (macOS)
+- [ ] File transfer, and the agent on Windows
 - [x] Touch ID, Windows Hello and fingerprint unlock; translucent window
 - [ ] Browser autofill, sync through a folder you choose
 
@@ -248,7 +292,8 @@ Requirements:
 - **Rust** 1.85 or newer.
 - **macOS**: Xcode (GPUI compiles its Metal shaders with it). If you only
   have the Command Line Tools, run
-  `xcodebuild -downloadComponent MetalToolchain`.
+  `xcodebuild -downloadComponent MetalToolchain`, or add
+  `--features gpui/runtime_shaders` to compile the shaders at launch instead.
 - **Linux**: Vulkan, Wayland and X11 development packages. On Debian or Ubuntu:
 
   ```sh
@@ -281,4 +326,5 @@ when a `v*` tag is pushed.
 
 ## License
 
-MIT or Apache-2.0, at your option.
+MIT or Apache-2.0, at your option. Site marks are from
+[Simple Icons](https://simpleicons.org) (CC0); the brands belong to their owners.

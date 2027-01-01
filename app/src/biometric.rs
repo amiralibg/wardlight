@@ -1,12 +1,11 @@
 //! Fingerprint unlock: Touch ID on macOS, Windows Hello on Windows, fprintd
 //! on Linux.
 //!
-//! It gates the vault key that "Remember on this device" keeps in the OS
-//! keychain: with it on, the lock screen reads that key only after the
-//! system's fingerprint check passes, and the plain "From keychain" button
-//! goes away. The key itself isn't bound to the fingerprint by the keychain
-//! (that needs a signed app with keychain entitlements), so this guards the
-//! lock screen, not the keychain entry.
+//! On a Mac with Touch ID the vault key is sealed to the Secure Enclave
+//! (enclave.rs), so the fingerprint is what opens it. Elsewhere this gates the
+//! key that "Remember on this device" keeps in the OS keychain: the lock
+//! screen reads it only after the system's check passes. That guards the lock
+//! screen, not the keychain entry.
 
 use std::sync::OnceLock;
 
@@ -64,11 +63,17 @@ pub fn kind() -> Option<Kind> {
 
 /// Shows the system prompt and blocks until it's answered. Run it off the
 /// UI thread.
-pub fn verify() -> Outcome {
-    // macOS words it as "Wardlight is trying to <reason>."
-    let reason = if cfg!(target_os = "macos") { "unlock your vault" } else { "Unlock your Wardlight vault" };
+pub fn verify_unlock() -> Outcome {
+    platform::verify(UNLOCK_REASON)
+}
+
+/// The same prompt for something else: macOS words it as "Wardlight is
+/// trying to <reason>."
+pub fn verify(reason: &str) -> Outcome {
     platform::verify(reason)
 }
+
+pub const UNLOCK_REASON: &str = if cfg!(target_os = "macos") { "unlock your vault" } else { "Unlock your Wardlight vault" };
 
 /// Windows Hello's dialog is parented to our window so it opens in front.
 pub fn set_parent(window: &gpui::Window) {

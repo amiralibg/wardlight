@@ -7,14 +7,18 @@
 //! * [`diff`]: a line diff for the "write to config" preview.
 //! * [`launch`]: build `ssh` commands and open them in the platform terminal.
 //!
-//! TODO(ssh-agent): load vault keys into a running ssh-agent (and remove them
-//! on lock) instead of writing key files. Needs the agent protocol over
-//! `$SSH_AUTH_SOCK` / the Windows named pipe; not implemented yet.
+//! * [`agent`]: an SSH agent that serves the vault's keys over a socket, with
+//!   the app approving each use (macOS and Linux).
+//! * [`known_hosts`]: which server a host key belongs to.
 
+pub mod agent;
 pub mod config;
 pub mod diff;
 pub mod keys;
+pub mod known_hosts;
 pub mod launch;
+#[cfg(unix)]
+pub mod peer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

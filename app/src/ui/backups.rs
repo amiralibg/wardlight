@@ -171,28 +171,23 @@ fn drop_zone(ui: &mut Ui) -> bool {
     let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
     ui.icon_leaf("file", 20.0, muted);
     kit::text(ui, "Drop a backup here", TextRole::BodyStrong, None, fg);
-    kit::mono(ui, ".wardlight · bitwarden .json · .csv", 11.0, muted);
+    kit::small(ui, "A .wardlight backup, Bitwarden .json or .csv", 11.0, muted);
     ui.end();
     ix.clicked
 }
 
-fn left(ui: &mut Ui, o: &mut Open, app_settings: &crate::config::BackupSchedule, dir: &Path, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
-    let col = ui.column().fill_height().pad(Sides { left: 6.0, right: 8.0, top: 10.0, bottom: 6.0 }).gap(12);
-    let col = match fit {
-        Fit::Wide => col.width(330.0),
-        Fit::Medium => col.width(290.0),
-        Fit::Narrow => col.fill_width(),
-    };
-    col.show(|ui| {
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
+fn left(ui: &mut Ui, o: &mut Open, app_settings: &crate::config::BackupSchedule, dir: &Path, fit: Fit, translucent: bool, acts: &mut Vec<Act>) {
+    let width = fit.list();
+    kit::list_column(ui, width, translucent, |ui| {
+        ui.row().fill_width().pad(Sides { left: 10.0, right: 2.0, top: 0.0, bottom: 10.0 }).gap(2).align(Align::Center).show(|ui| {
             let fg = ui.color(Token::Foreground);
-            kit::text(ui, "Backups", TextRole::Heading2, None, fg);
+            kit::text(ui, "Backups", TextRole::Heading2, Some(20.0), fg);
             ui.spacer();
-            if kit::key_chip(ui, if hints { "X" } else { "" }, "export", false) {
-                acts.push(Act::Export);
-            }
-            if kit::key_chip(ui, if hints { "I" } else { "" }, "import", false) {
+            if kit::icon_button(ui, "backup-import", "file-down", "Import") {
                 acts.push(Act::Import);
+            }
+            if kit::icon_button(ui, "backup-export", "file-up", "Export") {
+                acts.push(Act::Export);
             }
         });
         ui.column().fill_width().pad(Sides::xy(8.0, 0.0)).gap(12).show(|ui| {
@@ -228,10 +223,10 @@ fn left(ui: &mut Ui, o: &mut Open, app_settings: &crate::config::BackupSchedule,
                     false,
                     None,
                 );
-                let mut st = ui.text_style(TextRole::Mono);
-                st.size = 11.0;
-                st.line_height = 15.0;
-                ui.text_leaf(format!("{} · keep {}", tilde(dir), app_settings.keep), st, muted, false, true, Style { width: Size::FILL, ..Style::default() });
+                let mut st = ui.text_style(TextRole::Body);
+                st.size = 12.5;
+                st.line_height = 17.0;
+                ui.text_leaf(format!("The last {}, in {}", app_settings.keep, tilde(dir)), st, muted, false, true, Style { width: Size::FILL, ..Style::default() });
                 ui.end();
                 if dir_ix.clicked {
                     acts.push(Act::ChooseDir);
@@ -254,18 +249,18 @@ fn left(ui: &mut Ui, o: &mut Open, app_settings: &crate::config::BackupSchedule,
                     && !o.backups.timeline.iter().any(|t| &t.path == p)
                 {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    timeline_row(ui, &name, "importing", true);
+                    timeline_row(ui, &name, "Importing", true);
                 }
                 if o.backups.timeline.is_empty() {
                     let muted = ui.color(Token::TextMuted);
                     ui.row().pad(Sides::xy(10.0, 6.0)).show(|ui| {
-                        kit::mono_wrap(ui, if app_settings.enabled { "no scheduled backups yet · the first one runs in a moment" } else { "turn on scheduled backups to see them here" }, 11.5, muted);
+                        kit::wrap_text(ui, if app_settings.enabled { "None yet. The first one runs in a moment." } else { "Turn on scheduled backups to see them here." }, 11.5, muted);
                     });
                 }
                 for t in &o.backups.timeline {
                     let on = importing.as_ref() == Some(&t.path);
-                    let label = format!("{} · auto", when(t.at));
-                    let right = if on { "importing".to_owned() } else { t.items.map(|n| n.to_string()).unwrap_or_else(|| "?".into()) };
+                    let label = when(t.at);
+                    let right = if on { "Importing".to_owned() } else { t.items.map(|n| plural(n, "item")).unwrap_or_else(|| "?".into()) };
                     if timeline_row(ui, &label, &right, on) {
                         acts.push(Act::OpenFile(t.path.clone()));
                     }
@@ -305,11 +300,11 @@ fn timeline_row(ui: &mut Ui, label: &str, right: &str, on: bool) -> bool {
         })),
     );
     let fg = if on { ui.color(Token::Foreground) } else { ui.color(Token::TextSecondary) };
-    let mut st = ui.text_style(TextRole::Mono);
-    st.size = 12.0;
-    st.line_height = 16.0;
+    let mut st = ui.text_style(TextRole::Body);
+    st.size = 13.5;
+    st.line_height = 18.0;
     ui.text_leaf(label.to_owned(), st, fg, false, true, Style { width: Size::FILL, ..Style::default() });
-    kit::mono(ui, right, 12.0, fg);
+    kit::small(ui, right, 12.0, fg);
     ui.end();
     ix.clicked
 }
@@ -336,24 +331,24 @@ fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Ve
                         ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, "Your vault", TextRole::Heading1, None, fg));
                     }
                     let muted = ui.color(Token::TextMuted);
-                    kit::mono(ui, format!("{} · {}", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), plural(items(&o.vault), "item")), 12.0, muted);
+                    kit::small(ui, format!("{}, {}", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), plural(items(&o.vault), "item")), 12.0, muted);
                 });
                 let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
                 let last = o.backups.timeline.first().map(|t| when(t.at));
-                kit::kv_row(ui, "last backup", |ui| kit::mono(ui, last.unwrap_or_else(|| "none yet".into()), 13.0, fg), |_| {});
+                kit::kv_row(ui, "last backup", |ui| kit::small(ui, last.unwrap_or_else(|| "None yet".into()), 13.0, fg), |_| {});
                 kit::kv_row(
                     ui,
                     "next backup",
                     |ui| match next {
-                        Some(t) => kit::mono(ui, if t <= wardlight_vault::time::now_ms() { "in a moment".to_owned() } else { when(t) }, 13.0, fg),
-                        None => kit::mono(ui, "scheduled backups are off", 13.0, muted),
+                        Some(t) => kit::small(ui, if t <= wardlight_vault::time::now_ms() { "In a moment".to_owned() } else { when(t) }, 13.0, fg),
+                        None => kit::small(ui, "Scheduled backups are off", 13.0, muted),
                     },
                     |_| {},
                 );
                 kit::kv_row(
                     ui,
                     "export",
-                    |ui| kit::mono_wrap(ui, "an encrypted .wardlight file, or plain JSON / CSV for moving to another app", 12.0, muted),
+                    |ui| kit::wrap_text(ui, "An encrypted .wardlight file, or plain JSON / CSV for moving to another app", 12.0, muted),
                     |ui| {
                         if kit::key_chip(ui, kh("X"), "export…", true) {
                             acts.push(Act::Export);
@@ -363,7 +358,7 @@ fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Ve
                 kit::kv_row(
                     ui,
                     "import",
-                    |ui| kit::mono_wrap(ui, "a Wardlight backup, a Bitwarden JSON export, or a CSV from a browser or password manager", 12.0, muted),
+                    |ui| kit::wrap_text(ui, "A Wardlight backup, a Bitwarden JSON export, or a CSV from a browser or password manager", 12.0, muted),
                     |ui| {
                         if kit::key_chip(ui, kh("I"), "import…", false) {
                             acts.push(Act::Import);
@@ -373,7 +368,7 @@ fn overview(ui: &mut Ui, o: &Open, next: Option<i64>, file: &Path, acts: &mut Ve
                 kit::kv_row(
                     ui,
                     "on disk",
-                    |ui| kit::mono_wrap(ui, format!("every save keeps the last three versions next to the vault ({}.bak1 … .bak3)", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), 12.0, muted),
+                    |ui| kit::wrap_text(ui, format!("Every save keeps the last three versions next to the vault ({}.bak1 … .bak3)", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), 12.0, muted),
                     |_| {},
                 );
             });
@@ -413,9 +408,9 @@ fn steps(ui: &mut Ui, current: usize, labels: &[&str]) {
                     cx.painter.circle(r.center(), 9.5, badge_bg, sw, badge_stroke);
                 })),
             );
-            kit::mono(ui, mark, 10.5, mark_fg);
+            kit::small(ui, mark, 10.5, mark_fg);
             ui.end();
-            kit::mono(ui, *l, 11.5, if i == current { fg } else { muted });
+            kit::small(ui, *l, 11.5, if i == current { fg } else { muted });
         }
     });
 }
@@ -438,7 +433,7 @@ fn big_number(ui: &mut Ui, n: usize, label: &str, swatch: Option<Color>) {
                 })),
             );
             let muted = ui.color(Token::TextMuted);
-            kit::mono(ui, label, 11.0, muted);
+            kit::small(ui, label, 11.0, muted);
         });
     });
 }
@@ -470,14 +465,14 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                     let muted = ui.color(Token::TextMuted);
                     let sub = match (&f.step, source) {
                         (ImportStep::Review { manifest: Some(m), .. }, _) if m.created_at > 0 => {
-                            format!("created {} · wardlight {} · integrity ok", when(m.created_at), m.app_version)
+                            format!("Made {} by Wardlight {}, and it checks out", when(m.created_at), m.app_version)
                         }
-                        (ImportStep::Review { .. }, ImportSource::Wardlight) => "a vault file · integrity ok".to_owned(),
-                        (_, ImportSource::Wardlight) => "an encrypted Wardlight file".to_owned(),
+                        (ImportStep::Review { .. }, ImportSource::Wardlight) => "A vault file, and it checks out".to_owned(),
+                        (_, ImportSource::Wardlight) => "An encrypted Wardlight file".to_owned(),
                         (_, ImportSource::Bitwarden) => "Bitwarden export (unencrypted JSON)".to_owned(),
                         (_, ImportSource::Csv) => "CSV export".to_owned(),
                     };
-                    kit::mono(ui, sub, 12.0, muted);
+                    kit::small(ui, sub, 12.0, muted);
                 });
                 match &mut f.step {
                     ImportStep::Password { password, error, job, focus, .. } => {
@@ -496,7 +491,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                                 let now = ui.time();
                                 kit::tick_ring(ui, 24.0, ((now * 24.0) % 30.0) as f32, core, None, 0.0);
                                 let c = ui.color(Token::TextSecondary);
-                                kit::mono(ui, "opening", 12.0, c);
+                                kit::small(ui, "Opening…", 12.0, c);
                                 ui.request_repaint_after(1.0 / 30.0);
                             }
                             ui.spacer();
@@ -519,7 +514,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                                 let mut v = map.get(i);
                                 ui.row().fill_width().gap(12).align(Align::Center).show(|ui| {
                                     let muted = ui.color(Token::TextMuted);
-                                    ui.column().width(110.0).show(|ui| kit::mono(ui, field.to_lowercase(), 11.5, muted));
+                                    ui.column().width(110.0).show(|ui| kit::small(ui, *field, 12.5, muted));
                                     ui.column().fill_width().show(|ui| {
                                         if ui.select(&mut v, &opt_refs).fill_width().changed() {
                                             map.set(i, v);
@@ -527,7 +522,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                                     });
                                     let sample = v.and_then(|c| table.rows.first().and_then(|r| r.get(c))).cloned().unwrap_or_default();
                                     let shown = if i == 2 && !sample.is_empty() { "•".repeat(8) } else { sample.chars().take(28).collect() };
-                                    ui.column().width(180.0).show(|ui| kit::mono(ui, shown, 11.5, muted));
+                                    ui.column().width(180.0).show(|ui| kit::small(ui, shown, 11.5, muted));
                                 });
                             }
                         });
@@ -577,11 +572,11 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                             }
                             let muted = ui.color(Token::TextMuted);
                             let note = if *replace {
-                                format!("your {} are swapped for the backup's · a backup of the current vault is saved first", plural(local_counts, "item"))
+                                format!("Your {} are swapped for the backup's. The vault you have now is backed up first.", plural(local_counts, "item"))
                             } else {
-                                "nothing is deleted · old passwords go to history".to_owned()
+                                "Nothing is deleted. Replaced passwords go to history.".to_owned()
                             };
-                            kit::mono_wrap(ui, note, 11.5, muted);
+                            kit::wrap_text(ui, note, 11.5, muted);
                         });
                         if !*replace && !plan.conflicts.is_empty() {
                             conflicts(ui, plan, &vault);
@@ -589,7 +584,7 @@ fn import_panel(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                         if !skipped.is_empty() {
                             let muted = ui.color(Token::TextMuted);
                             ui.row().pad(Sides { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 }).show(|ui| {
-                                kit::mono_wrap(ui, format!("skipped {}: {}", plural(skipped.len(), "item"), skipped.iter().take(5).cloned().collect::<Vec<_>>().join("; ")), 11.5, muted);
+                                kit::wrap_text(ui, format!("skipped {}: {}", plural(skipped.len(), "item"), skipped.iter().take(5).cloned().collect::<Vec<_>>().join("; ")), 11.5, muted);
                             });
                         }
                         let n = if *replace { items(incoming) } else { t.new + t.changed };
@@ -695,7 +690,7 @@ fn export_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                         let now = ui.time();
                         kit::tick_ring(ui, 24.0, ((now * 24.0) % 30.0) as f32, core, None, 0.0);
                         let c = ui.color(Token::TextSecondary);
-                        kit::mono(ui, if f.ready.is_some() { "choose where to save it" } else { "encrypting" }, 12.0, c);
+                        kit::small(ui, if f.ready.is_some() { "Choose where to save it" } else { "Encrypting…" }, 12.0, c);
                         ui.request_repaint_after(1.0 / 30.0);
                     }
                     ui.spacer();
@@ -719,6 +714,7 @@ fn export_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
 
 pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     let hints = app.settings.key_hints;
+    let translucent = app.applied_translucent;
     let now = ui.time();
     let mut acts = Vec::new();
     if let Some(Some(p)) = app.take_picked(PickFor::BackupImport) {
@@ -752,7 +748,7 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
         let importing = o.backups.import.is_some();
         ui.row().fill().show(|ui| {
             if fit != Fit::Narrow || !importing {
-                left(ui, o, &schedule, &dir, fit, &mut acts, hints && fit == Fit::Wide);
+                left(ui, o, &schedule, &dir, fit, translucent, &mut acts);
             }
             if fit != Fit::Narrow || importing {
                 if importing {

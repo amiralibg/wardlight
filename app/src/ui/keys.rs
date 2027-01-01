@@ -7,7 +7,7 @@ use lumen_gpui::lumen_core::widgets::Toast;
 use lumen_gpui::lumen_core::{Align, Justify, Key, Sides, TextRole, Token, Ui};
 use uuid::Uuid;
 use wardlight_ssh::keys::{self as sshkeys, Kind};
-use wardlight_vault::SshKey;
+use wardlight_vault::{AgentRule, SshKey};
 use zeroize::Zeroizing;
 
 use super::{Fit, kit};
@@ -18,7 +18,7 @@ enum Act {
     Back,
     CopyPublic,
     CopyFingerprint,
-    TogglePublic,
+    Rule(AgentRule),
     Generate,
     Import,
     Export,
@@ -98,61 +98,43 @@ pub fn start_import(app: &mut App) {
     }
 }
 
-fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>, hints: bool) {
-    let col = ui.column().fill_height().pad(Sides { left: 6.0, right: 8.0, top: 10.0, bottom: 6.0 }).gap(8);
-    let col = match fit {
-        Fit::Wide => col.width(330.0),
-        Fit::Medium => col.width(290.0),
-        Fit::Narrow => col.fill_width(),
-    };
+fn list(ui: &mut Ui, o: &mut Open, fit: Fit, translucent: bool, idx: &[usize], acts: &mut Vec<Act>) {
+    let width = fit.list();
     let total = o.vault.ssh_keys.len();
-    col.show(|ui| {
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
+    kit::list_column(ui, width, translucent, |ui| {
+        ui.row().fill_width().pad(Sides { left: 10.0, right: 2.0, top: 0.0, bottom: 8.0 }).gap(2).align(Align::Center).show(|ui| {
             let fg = ui.color(Token::Foreground);
-            kit::text(ui, "SSH Keys", TextRole::Heading2, None, fg);
+            kit::text(ui, "SSH keys", TextRole::Heading2, Some(20.0), fg);
             ui.spacer();
-            if kit::key_chip(ui, if hints { "I" } else { "" }, "import", false) {
+            if kit::icon_button(ui, "keys-import", "file-down", "Import a key") {
                 acts.push(Act::Import);
             }
-            if kit::key_chip(ui, &kit::cmd("N"), "generate", false) {
+            if kit::icon_button(ui, "keys-new", "plus", "Generate a key") {
                 acts.push(Act::Generate);
             }
         });
-        let results = (!o.keys.query.is_empty()).then_some(idx.len());
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
-            ui.search_field(&mut o.keys.query)
-                .placeholder(format!("filter {total} keys"))
-                .shortcut(kit::cmd("F"))
-                .results(results)
-                .cmd_key('f')
-                .fill_width()
-                .id("keys-search");
-        });
+        if total > 8 || !o.keys.query.is_empty() {
+            let results = (!o.keys.query.is_empty()).then_some(idx.len());
+            ui.row().fill_width().pad(Sides::xy(2.0, 0.0)).show(|ui| {
+                ui.search_field(&mut o.keys.query).placeholder(format!("Filter {total} keys")).results(results).cmd_key('f').fill_width().id("keys-search");
+            });
+        }
         let now = ui.time();
         if let Some(since) = o.lights.update(1, o.vault.ssh_keys.is_empty(), now) {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| {
-                kit::lighting(ui, since, kit::WardCore::Icon("key-round"), "Key added");
-            });
+            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| kit::lighting(ui, since, kit::WardCore::Icon("key-round"), "Key added"));
             return;
         }
         if idx.is_empty() {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(20.0, 28.0)).show(|ui| {
                 if total == 0 {
-                    kit::empty_actions(
-                        ui,
-                        132.0,
-                        kit::WardCore::Icon("key-round"),
-                        "No SSH keys yet",
-                        "Generate an ed25519 key, or import an OpenSSH private key you already use.",
-                        |ui| {
-                            if kit::key_chip(ui, &kit::cmd("N"), "generate", true) {
-                                acts.push(Act::Generate);
-                            }
-                            if kit::key_chip(ui, if hints { "I" } else { "" }, "import", false) {
-                                acts.push(Act::Import);
-                            }
-                        },
-                    );
+                    kit::empty_actions(ui, 132.0, kit::WardCore::Icon("key-round"), "No SSH keys yet", "Generate one, or import a key you already use.", |ui| {
+                        if kit::key_chip(ui, &kit::cmd("N"), "generate", true) {
+                            acts.push(Act::Generate);
+                        }
+                        if kit::key_chip(ui, "I", "import", false) {
+                            acts.push(Act::Import);
+                        }
+                    });
                 } else {
                     kit::empty(ui, 92.0, kit::WardCore::Icon("search"), "Nothing matches", "Search looks at names, comments and fingerprints.");
                 }
@@ -164,29 +146,28 @@ fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>,
             if let Some(sel) = o.keys.selected
                 && let Some(pos) = idx.iter().position(|&i| o.vault.ssh_keys[i].id == sel)
             {
-                kit::scroll_into_view(ui, "keys-list", ("key", sel), pos, 54.0);
+                kit::scroll_into_view(ui, "keys-list", ("key", sel), pos, 53.0);
             }
         }
         ui.scroll("keys-list").show(|ui| {
-            ui.column().fill_width().gap(2).show(|ui| {
+            ui.column().fill_width().gap(1).show(|ui| {
                 for (n, &i) in idx.iter().enumerate() {
                     let k = &o.vault.ssh_keys[i];
                     let appear = kit::appear(ui, o.keys.shown_at, n);
                     let used = o.vault.ssh_hosts.iter().filter(|h| h.key_id == Some(k.id)).count();
-                    let sub = format!("{} · {}", sshkeys::type_label(&k.public_key), kit::short_fp(&k.fingerprint));
-                    let flag_text = plural(used, "host");
+                    let note = plural(used, "server");
                     let muted = ui.color(Token::TextMuted);
-                    let flag = (used > 0).then_some((flag_text.as_str(), muted));
-                    if kit::item_row(ui, ("key", k.id), kit::Glyph::Icon("key-round"), &k.name, &sub, flag, o.keys.selected == Some(k.id), appear) {
+                    let lead = |ui: &mut Ui| {
+                        ui.row().width(34.0).justify(Justify::Center).show(|ui| {
+                            ui.icon_leaf("key-round", 18.0, muted);
+                        });
+                    };
+                    if kit::item_row(ui, ("key", k.id), lead, &k.name, &sshkeys::type_label(&k.public_key), false, (used > 0).then_some((note.as_str(), muted)), o.keys.selected == Some(k.id), appear) {
                         acts.push(Act::Select(k.id));
                     }
                 }
             });
         });
-        if hints {
-            let c = ui.color(Token::TextMuted);
-            ui.row().pad(Sides::xy(8.0, 4.0)).show(|ui| kit::mono(ui, "↑↓ move · P copy public · X export · E edit", 11.0, c));
-        }
     });
 }
 
@@ -195,17 +176,7 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
         kit::panel(ui, |ui| {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(32.0, 32.0)).show(|ui| {
                 if o.vault.ssh_keys.is_empty() {
-                    let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
-                    ui.column().width(360.0).align(Align::Center).gap(10).show(|ui| {
-                        kit::centered(ui, "Keys live in the vault", TextRole::Heading2, fg, 340.0);
-                        kit::centered(
-                            ui,
-                            "Private keys stay encrypted here and are only written to disk when you export one with 0600 permissions.",
-                            TextRole::Body,
-                            sec,
-                            340.0,
-                        );
-                    });
+                    kit::empty(ui, 92.0, kit::WardCore::Icon("key-round"), "Keys that never touch the disk", "ssh and git ask Wardlight for a signature, and Wardlight asks you.");
                 } else {
                     kit::empty(ui, 92.0, kit::WardCore::Icon("key-round"), "Nothing selected", "Pick a key from the list.");
                 }
@@ -217,99 +188,75 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
     let kh = |s: &'static str| if hints { s } else { "" };
     let used = hosts_using(o, k.id);
     let copied = o.keys.copied;
-    let expanded = o.keys.pub_expanded;
-    let long_pub = k.public_key.len() > 200;
-    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 14.0, bottom: 28.0 };
+    let side = if narrow { 18.0 } else { 36.0 };
     kit::panel(ui, |ui| {
         ui.scroll("key-detail").show(|ui| {
-            kit::panel_column(ui, 780.0, pad, |ui| {
-                ui.row().fill_width().gap(6).align(Align::Center).show(|ui| {
-                    if narrow && ui.button("SSH Keys").ghost().small().icon("chevron-left").clicked() {
+            let w = fit.page(ui);
+            ui.column().fill_width().pad(Sides { left: side, right: side.min(28.0), top: if narrow { 42.0 } else { 26.0 }, bottom: 28.0 }).show(|ui| {
+                let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
+                ui.row().fill_width().gap(10).pad(Sides { left: 0.0, right: 0.0, top: 0.0, bottom: 24.0 }).show(|ui| {
+                    if narrow && kit::icon_button_in(ui, "key-back", "chevron-left", "All keys", true) {
                         acts.push(Act::Back);
                     }
-                    ui.spacer();
-                    if kit::key_chip(ui, kh("E"), "rename", false) {
+                    ui.column().fill_width().gap(2).show(|ui| {
+                        kit::text(ui, k.name.clone(), TextRole::Heading1, Some(26.0), fg);
+                        let kind = sshkeys::type_label(&k.public_key);
+                        kit::text(ui, if k.comment.is_empty() { kind } else { format!("{kind}, {}", k.comment) }, TextRole::Body, Some(14.0), sec);
+                    });
+                    if kit::icon_button_in(ui, "key-rename", "pencil", "Rename or delete", true) {
                         acts.push(Act::Rename);
                     }
+                    let done = kit::is_copied(ui, copied, "pub");
+                    if kit::button(ui, "key-pub", Some(if done { "check" } else { "copy" }), "Copy public key", kh("P"), true, done) {
+                        acts.push(Act::CopyPublic);
+                    }
                 });
-                ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 20.0 }).show(|ui| {
-                    kit::ring_glyph(ui, "", Some("key-round"), 62.0, 1.0);
-                    let fg = ui.color(Token::Foreground);
-                    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, k.name.clone(), TextRole::Heading1, None, fg));
-                    let muted = ui.color(Token::TextMuted);
-                    let created = wardlight_vault::time::to_rfc3339(k.created_at);
-                    kit::mono(ui, format!("{} · created {} · in the vault only", sshkeys::type_label(&k.public_key), &created[..10]), 12.0, muted);
+                kit::kv_row(
+                    ui,
+                    "when asked",
+                    |ui| {
+                        let mut rule = k.agent;
+                        let all = [(AgentRule::Ask, "Once per app"), (AgentRule::Each, "Every time"), (AgentRule::Always, "Don't ask"), (AgentRule::Off, "Never use")];
+                        if w > 680.0 {
+                            kit::segmented(ui, &mut rule, &all);
+                        } else {
+                            ui.select(&mut rule, &all).fill_width().show();
+                        }
+                        if rule != k.agent {
+                            acts.push(Act::Rule(rule));
+                        }
+                        let why = match (o.agent_socket.is_some(), rule) {
+                            (false, _) => "The SSH agent is off, so ssh can't use this key. Turn it on in Settings.",
+                            (_, AgentRule::Ask) => "The first time an app uses this key, Wardlight asks you. It remembers until you lock.",
+                            (_, AgentRule::Each) => "Every sign-in and every signed commit asks you.",
+                            (_, AgentRule::Always) => "Any app on this computer can use it while Wardlight is unlocked.",
+                            (_, AgentRule::Off) => "Kept in the vault, and out of the SSH agent.",
+                        };
+                        kit::wrap_text(ui, why, 13.0, sec);
+                    },
+                    |_| {},
+                );
+                let done = kit::is_copied(ui, copied, "fp");
+                kit::kv_row(ui, "fingerprint", |ui| kit::code_wrap(ui, k.fingerprint.clone(), 13.5, fg), |ui| {
+                    if kit::key_chip_copied(ui, kh("F"), "copy", false, done) {
+                        acts.push(Act::CopyFingerprint);
+                    }
                 });
-                let fg = ui.color(Token::Foreground);
-                let muted = ui.color(Token::TextMuted);
-                let c_fp = kit::is_copied(ui, copied, "fp");
+                kit::kv_row(ui, "private key", |ui| kit::wrap_text(ui, "Only in the vault. Apps get signatures from it, never the key.", 14.0, sec), |ui| {
+                    if kit::key_chip(ui, kh("X"), "export…", false) {
+                        acts.push(Act::Export);
+                    }
+                });
                 kit::kv_row(
                     ui,
-                    "fingerprint",
-                    |ui| kit::mono_wrap(ui, k.fingerprint.clone(), 13.0, fg),
-                    |ui| {
-                        if kit::key_chip_copied(ui, kh("F"), "copy", false, c_fp) {
-                            acts.push(Act::CopyFingerprint);
-                        }
-                    },
-                );
-                let c_pub = kit::is_copied(ui, copied, "pub");
-                let pub_shown = if long_pub && !expanded {
-                    let head: String = k.public_key.chars().take(132).collect();
-                    let tail: String = k.public_key.chars().rev().take(36).collect::<String>().chars().rev().collect();
-                    format!("{head} … {tail}")
-                } else {
-                    k.public_key.clone()
-                };
-                let mut toggle_pub = false;
-                let mut copy_pub = false;
-                kit::kv_row(
-                    ui,
-                    "public key",
-                    |ui| {
-                        kit::code_block(ui, pub_shown);
-                        if long_pub
-                            && kit::ghost_chip(
-                                ui,
-                                if expanded { "▴" } else { "▾" },
-                                if expanded { "collapse" } else { "show full key" },
-                            )
-                        {
-                            toggle_pub = true;
-                        }
-                    },
-                    |ui| {
-                        if kit::key_chip_copied(ui, kh("P"), "copy", true, c_pub) {
-                            copy_pub = true;
-                        }
-                    },
-                );
-                if toggle_pub {
-                    acts.push(Act::TogglePublic);
-                }
-                if copy_pub {
-                    acts.push(Act::CopyPublic);
-                }
-                kit::kv_row(
-                    ui,
-                    "private key",
-                    |ui| kit::mono_wrap(ui, "kept encrypted in the vault · never written to disk unless you export it", 12.0, muted),
-                    |ui| {
-                        if kit::key_chip(ui, kh("X"), "export…", false) {
-                            acts.push(Act::Export);
-                        }
-                    },
-                );
-                kit::kv_row(
-                    ui,
-                    "used by",
+                    "servers",
                     |ui| {
                         if used.is_empty() {
-                            kit::mono_wrap(ui, "no hosts yet · pick this key on a host in SSH Hosts", 12.0, muted);
+                            kit::wrap_text(ui, "None yet. Pick this key when you edit a server.", 14.0, sec);
                         } else {
-                            ui.row().gap(6).wrap().show(|ui| {
+                            ui.row().gap(8).wrap().show(|ui| {
                                 for (id, alias) in &used {
-                                    if kit::key_chip(ui, "", alias, false) {
+                                    if kit::button(ui, ("key-host", *id), None, alias, "", false, false) {
                                         acts.push(Act::GoHost(*id));
                                     }
                                 }
@@ -318,9 +265,8 @@ fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
                     },
                     |_| {},
                 );
-                if !k.comment.is_empty() {
-                    kit::kv_row(ui, "comment", |ui| kit::mono_wrap(ui, k.comment.clone(), 13.0, fg), |_| {});
-                }
+                let created = wardlight_vault::time::to_rfc3339(k.created_at);
+                kit::kv_row(ui, "added", |ui| kit::text(ui, &created[..10], TextRole::Body, Some(14.0), fg), |_| {});
             });
         });
     });
@@ -376,7 +322,7 @@ fn generate_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                         let lit = (((now - f.started) * 24.0) % 30.0) as f32;
                         kit::tick_ring(ui, 28.0, lit, core, None, 0.0);
                         let c = ui.color(Token::TextSecondary);
-                        kit::mono(ui, "generating RSA 4096 · this takes a few seconds", 12.0, c);
+                        kit::small(ui, "Generating, this takes a few seconds", 12.0, c);
                     });
                     ui.request_repaint_after(1.0 / 30.0);
                 } else if f.kind == 1 {
@@ -404,7 +350,7 @@ fn import_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
             ui.column().fill_width().gap(12).show(|ui| {
                 kit::field_label(ui, "file");
                 let fg = ui.color(Token::Foreground);
-                kit::mono(ui, tilde(&f.path), 12.5, fg);
+                kit::code(ui, tilde(&f.path), 12.5, fg);
                 let r = ui.text_input(&mut f.name).label("Name").placeholder("laptop").fill_width().id("imp-name").show();
                 autofocus(ui, &mut f.focus, r.id);
                 if f.encrypted {
@@ -515,6 +461,7 @@ fn rename_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
 
 pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     let hints = app.settings.key_hints;
+    let translucent = app.applied_translucent;
     let mut acts = Vec::new();
     let now = ui.time();
     // A file picked for us?
@@ -541,7 +488,7 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
         let show_detail = fit != Fit::Narrow || o.keys.detail;
         ui.row().fill().show(|ui| {
             if show_list {
-                list(ui, o, fit, &idx, &mut acts, hints && fit == Fit::Wide);
+                list(ui, o, fit, translucent, &idx, &mut acts);
             }
             if show_detail {
                 detail(ui, o, fit, &mut acts, hints);
@@ -639,7 +586,6 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         Act::Select(id) => {
             if let Some(o) = app.open_mut() {
                 if o.keys.selected != Some(id) {
-                    o.keys.pub_expanded = false;
                     o.keys.copied = None;
                 }
                 o.keys.selected = Some(id);
@@ -652,10 +598,15 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
                 o.keys.shown_at = now;
             }
         }
-        Act::TogglePublic => {
-            if let Some(o) = app.open_mut() {
-                o.keys.pub_expanded = !o.keys.pub_expanded;
+        Act::Rule(rule) => {
+            if let Some(o) = app.open_mut()
+                && let Some(id) = o.keys.selected
+                && let Some(k) = o.vault.ssh_keys.iter_mut().find(|k| k.id == id)
+            {
+                k.agent = rule;
+                k.updated_at = wardlight_vault::time::now_ms();
             }
+            app.persist();
         }
         Act::CopyPublic | Act::CopyFingerprint => {
             let Some(k) = selected else { return };

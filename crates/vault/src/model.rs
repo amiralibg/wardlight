@@ -187,6 +187,21 @@ impl Entry {
     }
 }
 
+/// When the SSH agent may use a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRule {
+    /// Ask the first time each app uses it, until the vault locks.
+    #[default]
+    Ask,
+    /// Ask for every signature.
+    Each,
+    /// Don't ask while the vault is unlocked.
+    Always,
+    /// Keep it out of the agent.
+    Off,
+}
+
 /// A stored SSH key pair. The private key is kept unencrypted *inside* the
 /// encrypted vault, in OpenSSH format.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +217,7 @@ pub struct SshKey {
     pub fingerprint: String,
     pub private_key: Hidden,
     pub comment: String,
+    pub agent: AgentRule,
     pub created_at: Millis,
     pub updated_at: Millis,
 }
@@ -217,6 +233,7 @@ impl Default for SshKey {
             fingerprint: String::new(),
             private_key: Hidden::default(),
             comment: String::new(),
+            agent: AgentRule::default(),
             created_at: now,
             updated_at: now,
         }
@@ -225,8 +242,20 @@ impl Default for SshKey {
 
 impl SshKey {
     pub fn same_content(&self, o: &Self) -> bool {
-        self.name == o.name && self.public_key == o.public_key && self.private_key == o.private_key && self.comment == o.comment
+        self.name == o.name && self.public_key == o.public_key && self.private_key == o.private_key && self.comment == o.comment && self.agent == o.agent
     }
+}
+
+/// A port on this computer that leads to one the server can reach
+/// (`ssh -L`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tunnel {
+    pub id: Uuid,
+    pub name: String,
+    pub local_port: u16,
+    /// As the server sees it; `localhost` is the server itself.
+    pub remote_host: String,
+    pub remote_port: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +276,11 @@ pub struct SshHost {
     /// Other `Key value` options, in order.
     pub options: Vec<(String, String)>,
     pub tags: Vec<String>,
+    pub tunnels: Vec<Tunnel>,
+    /// Commands to run on the server with one click.
+    pub commands: Vec<String>,
+    /// The login whose password `sudo` asks for there.
+    pub login_id: Option<Uuid>,
     pub created_at: Millis,
     pub updated_at: Millis,
 }
@@ -265,6 +299,9 @@ impl Default for SshHost {
             jump_host: String::new(),
             options: Vec::new(),
             tags: Vec::new(),
+            tunnels: Vec::new(),
+            commands: Vec::new(),
+            login_id: None,
             created_at: now,
             updated_at: now,
         }
@@ -272,6 +309,19 @@ impl Default for SshHost {
 }
 
 impl SshHost {
+    /// Takes over an existing record: what an SSH config can't say (the
+    /// linked key and login, tags, tunnels, commands) stays as it was.
+    pub fn replacing(mut self, old: &Self) -> Self {
+        self.id = old.id;
+        self.created_at = old.created_at;
+        self.key_id = old.key_id;
+        self.login_id = old.login_id;
+        self.tags = old.tags.clone();
+        self.tunnels = old.tunnels.clone();
+        self.commands = old.commands.clone();
+        self
+    }
+
     pub fn same_content(&self, o: &Self) -> bool {
         self.alias == o.alias
             && self.hostname == o.hostname
@@ -282,6 +332,9 @@ impl SshHost {
             && self.jump_host == o.jump_host
             && self.options == o.options
             && self.tags == o.tags
+            && self.tunnels == o.tunnels
+            && self.commands == o.commands
+            && self.login_id == o.login_id
     }
 }
 

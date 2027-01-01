@@ -15,7 +15,7 @@ fn spinner(ui: &mut Ui, text: &str) {
     ui.row().gap(10).align(Align::Center).show(|ui| {
         kit::tick_ring(ui, 28.0, ((now * 24.0) % 30.0) as f32, core, None, 0.0);
         let c = ui.color(Token::TextSecondary);
-        kit::mono(ui, text, 12.0, c);
+        kit::small(ui, text, 12.0, c);
     });
     ui.request_repaint_after(1.0 / 30.0);
 }

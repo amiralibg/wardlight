@@ -2,6 +2,7 @@
 //! reads it for the title bar and drives the timers.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -15,8 +16,11 @@ use zeroize::Zeroizing;
 
 use crate::clip::Clip;
 use crate::config::{Paths, Settings, ThemePref};
+use crate::agent::Agent;
 use crate::biometric;
+use crate::enclave;
 use crate::keychain;
+use crate::live::{Live, Tunnels};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -28,13 +32,15 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Section::Passwords, Section::SshKeys, Section::SshHosts, Section::Backups, Section::Settings];
+    pub const ALL: [Section; 5] = [Section::Passwords, Section::SshHosts, Section::SshKeys, Section::Backups, Section::Settings];
+    /// What the sidebar lists; Settings sits at its foot.
+    pub const NAV: [Section; 4] = [Section::Passwords, Section::SshHosts, Section::SshKeys, Section::Backups];
 
     pub fn name(self) -> &'static str {
         match self {
-            Section::Passwords => "Passwords",
-            Section::SshKeys => "SSH Keys",
-            Section::SshHosts => "SSH Hosts",
+            Section::Passwords => "Logins",
+            Section::SshKeys => "SSH keys",
+            Section::SshHosts => "Servers",
             Section::Backups => "Backups",
             Section::Settings => "Settings",
         }
@@ -52,7 +58,7 @@ impl Section {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Section::Passwords => "key",
+            Section::Passwords => "user-round",
             Section::SshKeys => "key-round",
             Section::SshHosts => "server",
             Section::Backups => "archive",
@@ -63,8 +69,8 @@ impl Section {
     pub fn shortcut(self) -> &'static str {
         match self {
             Section::Passwords => "1",
-            Section::SshKeys => "2",
-            Section::SshHosts => "3",
+            Section::SshKeys => "3",
+            Section::SshHosts => "2",
             Section::Backups => "4",
             Section::Settings => ",",
         }
@@ -90,6 +96,18 @@ pub enum Ward {
 type UnlockJob = mpsc::Receiver<Result<(Vault, Session), Error>>;
 type CreateJob = mpsc::Receiver<Result<Session, Error>>;
 
+/// How a fingerprint prompt on the lock screen ended.
+pub enum Finger {
+    /// The system says it's them; the key is in the keychain.
+    Verified,
+    /// The Secure Enclave gave the vault key back.
+    Key(Zeroizing<Vec<u8>>),
+    Cancelled,
+    /// The fingerprints on this Mac changed since the key was sealed.
+    Changed,
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct UnlockForm {
     pub password: Zeroizing<String>,
@@ -98,7 +116,7 @@ pub struct UnlockForm {
     /// Decrypted and waiting for the success animation to finish.
     pub ready: Option<(Vault, Session)>,
     /// A fingerprint prompt is up.
-    pub bio: Option<mpsc::Receiver<biometric::Outcome>>,
+    pub bio: Option<mpsc::Receiver<Finger>>,
     /// The lock screen already asked for a fingerprint by itself once.
     pub bio_asked: bool,
     /// Focus the master password field once when shown.
@@ -172,7 +190,7 @@ impl Draft {
 #[derive(Default)]
 pub struct PasswordsView {
     pub query: String,
-    /// 0 all, 1 favorites, 2 has a one-time code.
+    /// 0 all, 1 favorites, 2 has a one-time code, 3 needs fixing.
     pub filter: u8,
     pub sort: u8,
     pub folder: Option<String>,
@@ -310,7 +328,6 @@ pub struct KeysView {
     pub selected: Option<Uuid>,
     pub detail: bool,
     pub shown_at: f64,
-    pub pub_expanded: bool,
     pub copied: Option<(&'static str, f64)>,
     pub scroll_to_selected: bool,
     pub generate: Option<GenForm>,
@@ -374,8 +391,54 @@ pub struct ConfigCache {
     pub read_at: f64,
 }
 
+/// A tunnel being added to a server.
+#[derive(Default)]
+pub struct TunnelDraft {
+    pub name: String,
+    pub local: String,
+    pub remote: String,
+    pub error: Option<String>,
+    pub focus: u8,
+}
+
+/// Something wrong with a login's password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issue {
+    Weak,
+    /// Used for this many other logins too.
+    Reused(usize),
+}
+
+/// Logins whose password needs changing.
+pub fn assess(vault: &Vault) -> HashMap<Uuid, Issue> {
+    use wardlight_vault::generator::{Strength, strength};
+    let mut uses: HashMap<&str, usize> = HashMap::new();
+    for e in vault.entries.iter().filter(|e| !e.password.is_empty()) {
+        *uses.entry(e.password.expose()).or_default() += 1;
+    }
+    vault
+        .entries
+        .iter()
+        .filter(|e| !e.password.is_empty())
+        .filter_map(|e| match uses[e.password.expose()] {
+            n if n > 1 => Some((e.id, Issue::Reused(n - 1))),
+            _ if matches!(strength(e.password.expose()), Strength::VeryWeak | Strength::Weak) => Some((e.id, Issue::Weak)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct HostsView {
+    /// The map instead of the list and a server's page.
+    pub map: bool,
+    pub tunnel: Option<TunnelDraft>,
+    /// A saved command being added, and frames left to focus its field.
+    pub command: Option<(String, u8)>,
+    /// A terminal is being opened; macOS may be asking about it.
+    pub launching: Option<mpsc::Receiver<Result<(), String>>>,
+    /// Connect to this server once the SSH config is set up.
+    pub then_connect: Option<Uuid>,
     pub query: String,
     pub tag: Option<String>,
     pub selected: Option<Uuid>,
@@ -513,8 +576,12 @@ pub struct Open {
     pub backups: BackupsView,
     pub prefs: SettingsView,
     pub lights: Lights,
+    /// Logins to fix, kept up to date with the vault.
+    pub health: HashMap<Uuid, Issue>,
     /// `~/.ssh` (a scratch folder in `--demo`).
     pub ssh_dir: PathBuf,
+    /// Where our SSH agent listens, when it's running.
+    pub agent_socket: Option<PathBuf>,
     pub saved_at: i64,
     pub save_error: Option<String>,
 }
@@ -564,6 +631,8 @@ pub struct App {
     pub picked: Option<(PickFor, Option<PathBuf>)>,
     /// Screenshot mode (`--demo --open`): the section to show after unlock.
     pub open_at: Option<Section>,
+    /// Screenshot mode: the server whose page to open, or `list`.
+    pub open_host: Option<String>,
     /// Screenshot mode: open the "write config" preview on SSH Hosts.
     pub auto_write: bool,
     pub updater: crate::update::Updater,
@@ -576,6 +645,23 @@ pub struct App {
     pub palette_last: String,
     /// Open this host in the terminal (⌘↵ in the palette).
     pub terminal_request: Option<Uuid>,
+    /// Serves the vault's keys to `ssh`.
+    pub agent: Option<Agent>,
+    /// Why the agent isn't running.
+    pub agent_error: Option<String>,
+    /// Which servers answer and have sessions open.
+    pub live: Live,
+    /// Open tunnels. They outlive a lock, like any other open connection.
+    pub tunnels: Tunnels,
+    /// macOS: no title bar of our own, the window's buttons float over the
+    /// sidebar.
+    pub mac_chrome: bool,
+    /// Things to tell the person that happened outside a frame: title, text.
+    pub notices: Vec<(String, String)>,
+    /// Why the quick access shortcut doesn't work.
+    pub quick_error: Option<String>,
+    /// The app whose `ssh` is waiting on the lock screen.
+    pub unlock_for: Option<String>,
 }
 
 impl App {
@@ -601,6 +687,7 @@ impl App {
             pick: None,
             picked: None,
             open_at: None,
+            open_host: None,
             auto_write: false,
             updater: crate::update::Updater::new(),
             generator: Default::default(),
@@ -609,49 +696,24 @@ impl App {
             palette_focus: 2,
             palette_last: String::new(),
             terminal_request: None,
+            agent: None,
+            agent_error: None,
+            live: Live::default(),
+            tunnels: Tunnels::default(),
+            mac_chrome: false,
+            notices: Vec::new(),
+            quick_error: None,
+            unlock_for: None,
         }
     }
 
-    /// Breadcrumb trail for the title bar (e.g. `passwords / work`, `backups / import`).
+    /// The title bar's trail, where there is one (Windows and Linux).
     pub fn crumb(&self) -> String {
-        let Some(o) = self.open() else { return String::new() };
-        match o.section {
-            Section::Passwords => {
-                if o.pw.draft.as_ref().is_some_and(|d| d.is_new) {
-                    "passwords / new".into()
-                } else if o.pw.draft.is_some() {
-                    "passwords / edit".into()
-                } else if let Some(f) = &o.pw.folder {
-                    format!("passwords / {f}")
-                } else if let Some(t) = &o.pw.tag {
-                    format!("passwords / #{t}")
-                } else {
-                    "passwords".into()
-                }
-            }
-            Section::SshHosts => {
-                if o.hosts.draft.as_ref().is_some_and(|d| d.is_new) {
-                    "ssh hosts / new".into()
-                } else if o.hosts.draft.is_some() {
-                    "ssh hosts / edit".into()
-                } else if let Some(t) = &o.hosts.tag {
-                    format!("ssh hosts / #{t}")
-                } else {
-                    "ssh hosts".into()
-                }
-            }
-            Section::Backups if o.backups.import.is_some() => "backups / import".into(),
-            s => s.slug().to_owned(),
-        }
+        self.open().map(|o| o.section.name().to_owned()).unwrap_or_default()
     }
 
-    /// Read the vault file's KDF memory cost in MiB for the lock screen hint.
-    pub fn vault_kdf_mib(&self) -> u32 {
-        std::fs::read(self.file.path())
-            .ok()
-            .and_then(|b| (b.len() >= 12).then(|| u32::from_le_bytes([b[8], b[9], b[10], b[11]]) / 1024))
-            .filter(|&m| m > 0)
-            .unwrap_or(64)
+    pub fn health_count(&self) -> usize {
+        self.open().map_or(0, |o| o.health.len())
     }
 
     pub fn is_open(&self) -> bool {
@@ -704,7 +766,12 @@ impl App {
     /// Unlocks with the key saved in the OS keychain.
     pub fn unlock_with_keychain(&mut self, now: f64) -> bool {
         let Some(raw) = keychain::load(self.file.path()) else { return false };
-        match self.file.unlock_with_key(&raw) {
+        self.unlock_with_raw(&raw, now)
+    }
+
+    /// Unlocks with a saved copy of the vault key.
+    fn unlock_with_raw(&mut self, raw: &[u8], now: f64) -> bool {
+        match self.file.unlock_with_key(raw) {
             Ok(done) => {
                 if let Phase::Locked(form) = &mut self.phase {
                     form.ready = Some(done);
@@ -715,9 +782,34 @@ impl App {
             Err(_) => {
                 // Stale key (password changed elsewhere): forget it.
                 keychain::forget(self.file.path());
+                enclave::forget(self.file.path());
                 false
             }
         }
+    }
+
+    /// Saves the open vault's key the way the settings ask for: sealed to the
+    /// Secure Enclave behind Touch ID where the Mac can, in the keychain
+    /// otherwise, and never in both.
+    pub fn remember_key(&self) -> Result<(), String> {
+        let path = self.file.path();
+        if self.demo || !self.settings.remember_device {
+            return Ok(());
+        }
+        let Some(raw) = self.open().map(|o| o.session.key().to_raw()) else { return Ok(()) };
+        if self.settings.biometric && enclave::ready() {
+            enclave::store(path, &raw)?;
+            keychain::forget(path);
+        } else {
+            keychain::store(path, &raw)?;
+            enclave::forget(path);
+        }
+        Ok(())
+    }
+
+    pub fn forget_key(&self) {
+        keychain::forget(self.file.path());
+        enclave::forget(self.file.path());
     }
 
     pub fn keychain_available(&self) -> bool {
@@ -746,8 +838,22 @@ impl App {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let path = self.file.path().to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(biometric::verify());
+            let _ = tx.send(if enclave::stored(&path) {
+                match enclave::load(&path, biometric::UNLOCK_REASON) {
+                    Ok(key) => Finger::Key(key),
+                    Err(enclave::Denied::Cancelled) => Finger::Cancelled,
+                    Err(enclave::Denied::Changed) => Finger::Changed,
+                    Err(enclave::Denied::Failed) => Finger::Failed("Touch ID didn't verify.".into()),
+                }
+            } else {
+                match biometric::verify_unlock() {
+                    biometric::Outcome::Verified => Finger::Verified,
+                    biometric::Outcome::Cancelled => Finger::Cancelled,
+                    biometric::Outcome::Failed(e) => Finger::Failed(e),
+                }
+            });
         });
         form.bio = Some(rx);
         form.bio_asked = true;
@@ -759,16 +865,28 @@ impl App {
         let mut opened: Option<(Vault, Session)> = None;
         let mut created: Option<(Session, bool)> = None;
         let mut bio_ok = false;
+        let mut bio_key: Option<Zeroizing<Vec<u8>>> = None;
+        let mut bio_changed = false;
         let busy = match &mut self.phase {
             Phase::Locked(form) => {
                 if let Some(rx) = &form.bio {
                     match rx.try_recv() {
-                        Ok(biometric::Outcome::Verified) => {
+                        Ok(Finger::Verified) => {
                             form.bio = None;
                             bio_ok = true;
                         }
-                        Ok(biometric::Outcome::Cancelled) | Err(mpsc::TryRecvError::Disconnected) => form.bio = None,
-                        Ok(biometric::Outcome::Failed(msg)) => {
+                        Ok(Finger::Key(key)) => {
+                            form.bio = None;
+                            bio_key = Some(key);
+                        }
+                        Ok(Finger::Changed) => {
+                            form.bio = None;
+                            bio_changed = true;
+                            form.error = Some("The fingerprints on this Mac changed. Type your master password once to use Touch ID again.".into());
+                            self.ward = Ward::Fail { since: now };
+                        }
+                        Ok(Finger::Cancelled) | Err(mpsc::TryRecvError::Disconnected) => form.bio = None,
+                        Ok(Finger::Failed(msg)) => {
                             form.bio = None;
                             form.error = Some(msg);
                             self.ward = Ward::Fail { since: now };
@@ -824,11 +942,13 @@ impl App {
             }
             Phase::Open(_) => false,
         };
-        if bio_ok
-            && !self.unlock_with_keychain(now)
+        if bio_changed {
+            enclave::forget(self.file.path());
+        }
+        if (bio_ok && !self.unlock_with_keychain(now) || bio_key.is_some_and(|k| !self.unlock_with_raw(&k, now)))
             && let Phase::Locked(form) = &mut self.phase
         {
-            form.error = Some("The keychain entry is missing or out of date. Use your master password.".into());
+            form.error = Some("The saved key is missing or out of date. Use your master password.".into());
         }
         if let Some((vault, session)) = opened {
             self.enter(vault, session, now);
@@ -867,9 +987,6 @@ impl App {
     }
 
     fn enter(&mut self, vault: Vault, session: Session, _now: f64) {
-        if self.settings.remember_device && !self.demo && keychain::load(self.file.path()).is_none() {
-            let _ = keychain::store(self.file.path(), &session.key().to_raw());
-        }
         let selected = vault.entries.iter().find(|e| e.favorite).or(vault.entries.first()).map(|e| e.id);
         self.phase = Phase::Open(Box::new(Open {
             vault,
@@ -877,11 +994,13 @@ impl App {
             section: self.open_at.take().unwrap_or(Section::Passwords),
             pw: PasswordsView { selected, ..PasswordsView::default() },
             keys: KeysView::default(),
-            hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), ..HostsView::default() },
+            hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), map: self.settings.server_map, ..HostsView::default() },
             backups: BackupsView::default(),
             prefs: SettingsView::default(),
             lights: Lights::default(),
+            health: HashMap::new(),
             ssh_dir: self.paths.ssh.clone(),
+            agent_socket: self.agent.as_ref().map(|a| a.path().to_path_buf()),
             // When the file was last written, not "now".
             saved_at: std::fs::metadata(self.file.path())
                 .and_then(|m| m.modified())
@@ -891,8 +1010,37 @@ impl App {
                 .unwrap_or_else(now_ms),
             save_error: None,
         }));
+        if let (Some(name), Phase::Open(o)) = (self.open_host.take(), &mut self.phase)
+            && name != "write"
+            && !name.starts_with("palette")
+        {
+            o.hosts.map = false;
+            o.hosts.selected = o.vault.ssh_hosts.iter().find(|h| h.alias == name).map(|h| h.id);
+        }
         self.ward = Ward::Rest;
         self.activity.set(Instant::now());
+        self.unlock_for = None;
+        // First unlock on this device, a stale key was dropped, or a keychain
+        // copy from before the Secure Enclave was used: save it again.
+        let path = self.file.path();
+        let sealed = self.settings.biometric && enclave::ready();
+        let missing = || if sealed { !enclave::stored(path) } else { keychain::load(path).is_none() };
+        if self.settings.remember_device && !self.demo && missing() {
+            let _ = self.remember_key();
+        }
+        self.serve_keys();
+    }
+
+    /// The vault opened or changed: the agent gets its keys, and Wardlight's
+    /// part of the SSH config its hosts.
+    fn serve_keys(&mut self) {
+        if let (Some(a), Some(o)) = (&self.agent, self.open()) {
+            a.sync(&o.vault);
+        }
+        if let Some(o) = self.open_mut() {
+            o.health = assess(&o.vault);
+            crate::ui::keep_ssh_config(o);
+        }
     }
 
     /// Locks: drops the decrypted vault and the key (both zeroize on drop)
@@ -902,11 +1050,15 @@ impl App {
             return;
         }
         self.clip.clear_if_ours();
+        if let Some(a) = &self.agent {
+            a.lock();
+        }
         self.palette = false;
         self.generator.open = false;
         self.pick = None;
         self.picked = None;
         self.phase = Phase::Locked(UnlockForm::default());
+        self.unlock_for = None;
         self.ward = Ward::Rest;
     }
 
@@ -922,6 +1074,7 @@ impl App {
                 Err(e) => o.save_error = Some(e.to_string()),
             }
         }
+        self.serve_keys();
     }
 
     /// Takes the dialog answer if it's for `purpose`.
@@ -1020,6 +1173,66 @@ mod tests {
         assert!(next > now_ms() + 23 * 3_600_000);
         // The schedule survives a restart (it's in settings.json).
         assert!(Settings::load(&app.paths.settings).backup.last.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_ssh_config_follows_the_vault_once_set_up() {
+        use wardlight_ssh::keys::{self, Kind};
+        use wardlight_vault::{AgentRule, SshHost};
+        let dir = tempfile::Builder::new().prefix("wl").tempdir_in("/tmp").unwrap();
+        let mut app = open_app(dir.path());
+        let ssh = app.paths.ssh.clone();
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        let mine = "Host *\n    ServerAliveInterval 60\n";
+        std::fs::write(&config, mine).unwrap();
+        let (agent, _rx) = Agent::start(&ssh).unwrap();
+        app.open_mut().unwrap().agent_socket = Some(agent.path().to_path_buf());
+        app.agent = Some(agent);
+        let key = keys::to_vault(keys::generate(Kind::Ed25519, "c").unwrap(), "Deploy 2026");
+        let host = SshHost { alias: "prod".into(), hostname: "prod.example".into(), key_id: Some(key.id), ..SshHost::default() };
+        let (k, h) = (key.id, host.id);
+        let v = &mut app.open_mut().unwrap().vault;
+        v.ssh_keys.push(key);
+        v.ssh_hosts.push(host);
+        app.persist();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), mine, "untouched until it's set up");
+
+        // Set up: an empty block is enough to say so.
+        let block = wardlight_ssh::config::render_block(&[], |_| None);
+        std::fs::write(&config, wardlight_ssh::config::apply_block(mine, &block).unwrap()).unwrap();
+        app.persist();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.starts_with(mine));
+        assert!(text.contains("Host prod\n") && text.contains("IdentityAgent") && text.contains("wardlight.sock"), "{text}");
+        let public = ssh.join("wardlight/deploy-2026.pub");
+        assert!(text.contains(public.to_str().unwrap()), "{text}");
+        assert!(std::fs::read_to_string(&public).unwrap().starts_with("ssh-ed25519 "));
+        assert!(!ssh.join("wardlight/deploy-2026").exists(), "the private key never lands on disk");
+
+        // A key kept out of the agent isn't named, and a deleted server goes.
+        app.open_mut().unwrap().vault.ssh_keys.iter_mut().find(|x| x.id == k).unwrap().agent = AgentRule::Off;
+        app.persist();
+        assert!(!std::fs::read_to_string(&config).unwrap().contains("IdentityAgent"));
+        app.open_mut().unwrap().vault.ssh_hosts.retain(|x| x.id != h);
+        app.persist();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.starts_with(mine) && !text.contains("prod"));
+    }
+
+    #[test]
+    fn finds_passwords_to_fix() {
+        let e = |t: &str, p: &str| {
+            let mut e = Entry::new(t);
+            e.password = p.into();
+            e
+        };
+        let v = Vault { entries: vec![e("a", "correct horse battery 99!x"), e("b", "abc"), e("c", "Zk2$shared-by-two#9"), e("d", "Zk2$shared-by-two#9"), e("e", "")], ..Vault::default() };
+        let h = assess(&v);
+        assert_eq!(h.len(), 3);
+        assert_eq!(h[&v.entries[1].id], Issue::Weak);
+        assert_eq!(h[&v.entries[2].id], Issue::Reused(1));
     }
 
     #[test]

@@ -1,6 +1,9 @@
 //! Wardlight's own primitives, drawn with lumen's layout and painter so they
-//! follow the active look, light/dark mode and motion settings. Flat colors
-//! only.
+//! follow the active look, light/dark mode and motion settings.
+//!
+//! One rule runs through them: amber light means *live* (an open session, a
+//! running code, what Return will do). Everything else is quiet ink. Mono is
+//! for text you would type into a terminal, and nothing else.
 
 use lumen_gpui::lumen_core::input::CursorIcon;
 use lumen_gpui::lumen_core::layout::{Dir, Size, Style};
@@ -8,9 +11,20 @@ use lumen_gpui::lumen_core::math::Corners;
 use lumen_gpui::lumen_core::ui::Sense;
 use lumen_gpui::lumen_core::{Align, Color, Ease, Justify, Mode, Rect, Sides, TextRole, Token, Ui, Vec2, vec2};
 
-/// The amber of the keyhole: used only for "live" things (codes, countdowns).
+/// The light: lit lanterns, countdowns. For shapes, not small text on white.
 pub fn core(ui: &Ui) -> Color {
-    if ui.mode() == Mode::Dark { Color::hex(0xFFB547) } else { Color::hex(0xE8822A) }
+    if ui.mode() == Mode::Dark { Color::hex(0xFFB547) } else { Color::hex(0xD98412) }
+}
+
+/// The light as text, readable on any of our surfaces.
+pub fn lit_text(ui: &Ui) -> Color {
+    if ui.mode() == Mode::Dark { Color::hex(0xFFC46B) } else { Color::hex(0x8F5200) }
+}
+
+/// The list column's fill, between the sidebar and the page.
+pub fn list_fill(ui: &Ui, translucent: bool) -> Color {
+    let c = if ui.mode() == Mode::Dark { Color::hex(0x141722) } else { Color::hex(0xF1F2F6) };
+    if translucent { c.with_alpha(0.45) } else { c }
 }
 
 pub fn rim(ui: &Ui) -> Color {
@@ -27,8 +41,13 @@ pub fn text(ui: &mut Ui, s: impl Into<String>, role: TextRole, size: Option<f32>
     ui.text_leaf(s, st, color, false, true, Style::default());
 }
 
-/// Mono, small: labels, metadata, key hints.
-pub fn mono(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
+/// Secondary text: captions, metadata, hints.
+pub fn small(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
+    text(ui, s, TextRole::Body, Some(size.max(12.5)), color);
+}
+
+/// Text you would type: addresses, commands, fingerprints.
+pub fn code(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
     text(ui, s, TextRole::Mono, Some(size), color);
 }
 
@@ -69,60 +88,102 @@ pub fn ring_glyph(ui: &mut Ui, letter: &str, icon: Option<&str>, size: f32, on: 
     ui.end();
 }
 
-/// A key hint chip, e.g. `C copy`. Clickable; returns true when clicked.
+/// A button with its shortcut, e.g. `Copy  C`. Returns true when clicked.
+/// The label is shown with a capital; `esc` isn't worth a hint.
 pub fn key_chip(ui: &mut Ui, key: &str, label: &str, primary: bool) -> bool {
     key_chip_state(ui, key, label, primary, false)
 }
 
-/// Like [`key_chip`], briefly flashing green `✓ copied` when `copied` is true.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Like [`key_chip`], briefly showing `✓ Copied` when `copied` is true.
 pub fn key_chip_copied(ui: &mut Ui, key: &str, label: &str, primary: bool, copied: bool) -> bool {
-    if copied {
-        key_chip_state(ui, "✓", "copied", false, true)
-    } else {
-        key_chip_state(ui, key, label, primary, false)
-    }
+    if copied { key_chip_state(ui, key, "✓ copied", primary, true) } else { key_chip_state(ui, key, label, primary, false) }
 }
 
 fn key_chip_state(ui: &mut Ui, key: &str, label: &str, primary: bool, success: bool) -> bool {
-    let id = ui.make_id(("key_chip", key, label));
+    button(ui, ("key_chip", key, label), None, label, key, primary, success)
+}
+
+/// Wardlight's button. Amber is for the one thing Return does.
+pub fn button(ui: &mut Ui, id: impl std::hash::Hash, icon: Option<&str>, label: &str, key: &str, primary: bool, success: bool) -> bool {
+    let id = ui.make_id(id);
     let ix = ui.interact(id, Sense::CLICK, false);
     let hover = ui.fade(id, 0, ix.hovered, 0.12, 0.2, Ease::Out);
-    let (fill, border, fg, dim) = if success {
-        let ok = ui.color(Token::Success);
-        (ok.with_alpha(0.14), ok.with_alpha(0.45), ok, ok)
-    } else if primary {
-        let a = ui.color(Token::Accent);
-        (
-            a.mix(ui.color(Token::AccentHover), hover),
-            a,
-            ui.color(Token::AccentForeground),
-            ui.color(Token::AccentForeground).with_alpha(0.65),
-        )
+    let down = ui.fade(id, 1, ix.pressed, 0.06, 0.16, Ease::Out);
+    let (fill, border, fg) = if primary {
+        let (a, h) = (ui.color(Token::Accent), ui.color(Token::AccentHover));
+        (a.mix(h, hover), Color::TRANSPARENT, ui.color(Token::AccentForeground))
     } else {
-        let h = ui.color(Token::Hover);
-        (Color::TRANSPARENT.mix(h, hover), ui.color(Token::Border), ui.color(Token::TextSecondary), ui.color(Token::TextMuted))
+        let c = ui.color(Token::SurfaceRaised);
+        (c.over(ui.color(Token::Hover).multiply_alpha(hover)), ui.color(Token::Border), ui.color(Token::Foreground))
     };
+    let fg = if success && !primary { ui.color(Token::Success) } else { fg };
     ui.begin(
-        Style { dir: Dir::Row, height: Size::Fixed(22.0), pad: Sides::xy(7.0, 0.0), gap: 6.0, align: Align::Center, ..Style::default() },
+        Style { dir: Dir::Row, height: Size::Fixed(32.0), pad: Sides::xy(12.0, 0.0), gap: 8.0, align: Align::Center, ..Style::default() },
         Some(id),
         Sense::CLICK,
         CursorIcon::Pointer,
         false,
-        Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(5.0), fill, 1.0, border))),
+        Some(Box::new(move |cx, r| {
+            let r = r.expand(-0.5 * down);
+            cx.painter.rrect(r, Corners::all(9.0), fill.multiply_alpha(1.0 - 0.10 * down), 1.0, border);
+        })),
     );
-    if !key.is_empty() {
-        let mut st = ui.text_style(TextRole::Mono);
-        st.size = 10.5;
-        st.weight = 600;
-        st.line_height = 14.0;
-        ui.text_leaf(key.to_owned(), st, dim, false, false, Style::default());
+    if let Some(i) = icon {
+        ui.icon_leaf(i, 15.0, fg);
     }
-    let mut st = ui.text_style(TextRole::Mono);
-    st.size = 10.5;
-    st.weight = 500;
-    st.line_height = 14.0;
-    ui.text_leaf(label.to_owned(), st, fg, false, false, Style::default());
+    let mut st = ui.text_style(TextRole::BodyStrong);
+    st.size = 13.5;
+    st.line_height = 18.0;
+    ui.text_leaf(capital(label), st, fg, false, false, Style::default());
+    if !key.is_empty() && key != "esc" {
+        let mut st = ui.text_style(TextRole::Body);
+        st.size = 12.5;
+        st.line_height = 18.0;
+        ui.text_leaf(key.to_owned(), st, fg.multiply_alpha(if primary { 0.62 } else { 0.55 }), false, false, Style::default());
+    }
     ui.end();
+    ix.clicked
+}
+
+/// A tooltip, for controls that are only a picture.
+pub fn tip(ui: &mut Ui, id: lumen_gpui::lumen_core::Id, text: &str, shortcut: Option<String>) {
+    if !text.is_empty() {
+        ui.tooltip_for(id, lumen_gpui::lumen_core::ui::TooltipSpec { text: text.into(), shortcut, placement: lumen_gpui::lumen_core::ui::Placement::Bottom, gap: 6.0 });
+    }
+}
+
+/// A quiet square button with only an icon. `hint` names it on hover.
+pub fn icon_button(ui: &mut Ui, id: impl std::hash::Hash, icon: &str, hint: &str) -> bool {
+    icon_button_in(ui, id, icon, hint, false)
+}
+
+/// The same with a surface behind it, for placing over a scene.
+pub fn icon_button_in(ui: &mut Ui, id: impl std::hash::Hash, icon: &str, hint: &str, raised: bool) -> bool {
+    let id = ui.make_id(("icon_button", id));
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
+    let hov = ui.color(Token::Hover);
+    let (fill, border) = if raised { (ui.color(Token::SurfaceRaised), ui.color(Token::Border)) } else { (Color::TRANSPARENT, Color::TRANSPARENT) };
+    let fg = ui.color(Token::TextSecondary).mix(ui.color(Token::Foreground), hover);
+    ui.begin(
+        Style { width: Size::Fixed(32.0), height: Size::Fixed(32.0), align: Align::Center, justify: Justify::Center, ..Style::default() },
+        Some(id),
+        Sense::CLICK,
+        CursorIcon::Pointer,
+        false,
+        Some(Box::new(move |cx, r| {
+            cx.painter.rrect(r, Corners::all(9.0), fill, 1.0, border);
+            cx.painter.rrect(r, Corners::all(9.0), hov.multiply_alpha(hover), 0.0, Color::TRANSPARENT);
+        })),
+    );
+    ui.icon_leaf(icon, 16.0, fg);
+    ui.end();
+    tip(ui, id, hint, None);
     ix.clicked
 }
 
@@ -146,7 +207,6 @@ pub fn is_copied(ui: &mut Ui, state: Option<(&'static str, f64)>, key: &str) -> 
 pub fn tick_ring(ui: &mut Ui, size: f32, lit: f32, lit_color: Color, label: Option<String>, shift: f32) {
     let off = ui.color(Token::Border);
     let n = 30;
-    let heavy = size > 80.0;
     ui.begin(
         Style { width: Size::Fixed(size), height: Size::Fixed(size), align: Align::Center, justify: Justify::Center, ..Style::default() },
         None,
@@ -156,7 +216,7 @@ pub fn tick_ring(ui: &mut Ui, size: f32, lit: f32, lit_color: Color, label: Opti
         Some(Box::new(move |cx, r| {
             let c = r.center() + vec2(shift, 0.0);
             let (r1, r2) = (r.width() * 0.36, r.width() * 0.47);
-            let w = if heavy { 2.5 } else { 2.0 };
+            let w = (size * 0.045).clamp(1.1, 3.2);
             for i in 0..n {
                 let a = i as f32 / n as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
                 let dir = vec2(a.cos(), a.sin());
@@ -168,7 +228,7 @@ pub fn tick_ring(ui: &mut Ui, size: f32, lit: f32, lit_color: Color, label: Opti
     );
     if let Some(l) = label {
         let col = ui.color(Token::TextSecondary);
-        mono(ui, l, if heavy { 15.0 } else { 11.0 }, col);
+        text(ui, l, TextRole::BodyStrong, Some(if size >= 60.0 { 19.0 } else { 13.0 }), col);
     }
     ui.end();
 }
@@ -215,12 +275,35 @@ pub fn dither(p: &mut lumen_gpui::lumen_core::paint::Painter, r: Rect, color: Co
     }
 }
 
-/// The detail panel: Surface fill with hairlines on its left and top edges, filling the rest.
+/// The page beside the list: fills the rest.
 pub fn panel<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     let fill = ui.color(Token::Surface);
-    let line = ui.color(Token::BorderSubtle);
     ui.begin(
-        Style { width: Size::FILL, height: Size::FILL, margin_top: 2.0, ..Style::default() },
+        Style { width: Size::FILL, height: Size::FILL, ..Style::default() },
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        true,
+        Some(Box::new(move |cx, r| cx.painter.rect(r, fill))),
+    );
+    let out = f(ui);
+    ui.end();
+    out
+}
+
+/// The list column between the sidebar and the page.
+pub fn list_column<R>(ui: &mut Ui, width: Option<f32>, translucent: bool, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let fill = list_fill(ui, translucent);
+    let line = ui.color(Token::BorderSubtle);
+    // Without a sidebar the list sits under the window's buttons.
+    let top = if width.is_none() && cfg!(target_os = "macos") { 42.0 } else { 14.0 };
+    ui.begin(
+        Style {
+            width: width.map_or(Size::FILL, Size::Fixed),
+            height: Size::FILL,
+            pad: Sides { left: 10.0, right: 10.0, top, bottom: 0.0 },
+            ..Style::default()
+        },
         None,
         Sense::NONE,
         CursorIcon::Default,
@@ -228,12 +311,24 @@ pub fn panel<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         Some(Box::new(move |cx, r| {
             cx.painter.rect(r, fill);
             cx.painter.rect(Rect { min: r.min, max: vec2(r.min.x + 1.0, r.max.y) }, line);
-            cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line);
+            cx.painter.rect(Rect { min: vec2(r.max.x - 1.0, r.min.y), max: r.max }, line);
         })),
     );
     let out = f(ui);
     ui.end();
     out
+}
+
+/// A heading over a run of list rows, with an optional note on the right.
+pub fn list_group(ui: &mut Ui, title: &str, right: &str) {
+    let c = ui.color(Token::TextMuted);
+    ui.row().fill_width().pad(Sides { left: 10.0, right: 10.0, top: 14.0, bottom: 5.0 }).align(Align::Center).show(|ui| {
+        text(ui, title, TextRole::BodyStrong, Some(12.5), c);
+        ui.spacer();
+        if !right.is_empty() {
+            small(ui, right, 12.5, c);
+        }
+    });
 }
 
 /// A label/value/actions row with a hairline on top (the detail view's rows).
@@ -243,7 +338,7 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: impl FnOnce(&mut Ui), actions: impl
         Style {
             dir: Dir::Row,
             width: Size::FILL,
-            min: vec2(0.0, 52.0),
+            min: vec2(0.0, 56.0),
             pad: Sides::xy(0.0, 12.0),
             gap: 16.0,
             align: Align::Center,
@@ -255,17 +350,17 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: impl FnOnce(&mut Ui), actions: impl
         false,
         Some(Box::new(move |cx, r| cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line))),
     );
-    let muted = ui.color(Token::TextMuted);
-    ui.column().width(112.0).show(|ui| mono(ui, key, 11.0, muted));
+    let label = ui.color(Token::TextSecondary);
+    ui.column().width(116.0).show(|ui| text(ui, capital(key), TextRole::Body, Some(14.0), label));
     ui.column().fill_width().gap(6).show(value);
     ui.row().gap(6).align(Align::Center).show(actions);
     ui.end();
 }
 
-/// Small mono caps heading for sidebar groups.
+/// Heading for sidebar groups.
 pub fn group_label(ui: &mut Ui, s: &str) {
     let c = ui.color(Token::TextMuted);
-    ui.row().pad(Sides { left: 10.0, right: 10.0, top: 14.0, bottom: 6.0 }).show(|ui| mono(ui, s.to_uppercase(), 10.5, c));
+    ui.row().pad(Sides { left: 10.0, right: 10.0, top: 18.0, bottom: 5.0 }).show(|ui| text(ui, s, TextRole::BodyStrong, Some(12.5), c));
 }
 
 /// The Wardlight shield, drawn with the painter (flat: rim stroke + keyhole).
@@ -306,6 +401,8 @@ pub fn paint_keyhole(p: &mut lumen_gpui::lumen_core::paint::Painter, center: Vec
     p.circle(at(32.0, 28.0), 7.0 * scale, k, 0.0, Color::TRANSPARENT);
     let quad = [at(28.4, 33.0), at(35.6, 33.0), at(37.8, 43.0), at(26.2, 43.0)];
     p.mesh(&quad.map(|v| (v, k)), &[0, 1, 2, 0, 2, 3]);
+    // Meshes have hard edges; a line on top smooths them.
+    p.polyline(&[quad[0], quad[3], quad[2], quad[1]], 1.0, k);
 }
 
 /// What sits inside a ward's shield.
@@ -400,27 +497,12 @@ pub fn panel_column(ui: &mut Ui, max_w: f32, pad: Sides, f: impl FnOnce(&mut Ui)
     });
 }
 
-/// A crisp 7-px status dot (drawn as a circle so narrow status bars never
-/// truncate it into `...`).
-pub fn status_dot(ui: &mut Ui, color: Color) {
-    ui.leaf(
-        Style::default(),
-        vec2(8.0, 8.0),
-        None,
-        Sense::NONE,
-        CursorIcon::Default,
-        Some(Box::new(move |cx, r| {
-            cx.painter.circle(r.center(), 3.5, color, 0.0, Color::TRANSPARENT);
-        })),
-    );
-}
-
-/// A clickable accent URL/link with an underline on hover.
+/// A link: blue, because amber is for what's live. Underlined on hover.
 pub fn link(ui: &mut Ui, key: impl std::hash::Hash, label: &str, size: f32) -> bool {
     let id = ui.make_id(("link", key));
     let ix = ui.interact(id, Sense::CLICK, false);
     let hover = ui.fade(id, 0, ix.hovered, 0.08, 0.16, Ease::Out);
-    let acc = ui.color(Token::Accent).mix(ui.color(Token::AccentHover), hover);
+    let acc = if ui.mode() == Mode::Dark { Color::hex(0xB4C0FF) } else { Color::hex(0x33429A) };
     ui.begin(
         Style { dir: Dir::Row, align: Align::Center, ..Style::default() },
         Some(id),
@@ -475,9 +557,9 @@ pub fn ghost_chip(ui: &mut Ui, key: &str, label: &str) -> bool {
         Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(6.0), Color::TRANSPARENT.mix(hov, hover), 1.0, border))),
     );
     if !key.is_empty() {
-        mono(ui, key, 11.0, fg);
+        small(ui, key, 11.0, fg);
     }
-    mono(ui, label, 11.0, fg);
+    small(ui, label, 11.0, fg);
     ui.end();
     ix.clicked
 }
@@ -628,21 +710,50 @@ pub fn appear(ui: &mut Ui, since: f64, n: usize) -> f32 {
     a
 }
 
-/// What a list row shows on its left.
-pub enum Glyph<'a> {
-    Letter(&'a str),
-    Icon(&'a str),
+/// The small light beside a server: lit, answering, no reply, or unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dot {
+    Lit,
+    Up,
+    Down,
+    Unknown,
 }
 
-/// One list row: ring glyph, title, mono subtitle, a mono flag on the right.
-/// `id` must be unique in the list. Returns true when clicked.
+pub fn dot(ui: &mut Ui, d: Dot) {
+    let (up, down, quiet) = (ui.color(Token::Success), ui.color(Token::Danger), ui.color(Token::TextMuted));
+    let light = Color::hex(0xFFB547);
+    ui.leaf(
+        Style::default(),
+        vec2(18.0, 18.0),
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        Some(Box::new(move |cx, r| {
+            let c = r.center();
+            let none = Color::TRANSPARENT;
+            match d {
+                Dot::Lit => {
+                    cx.painter.circle(c, 8.0, light.with_alpha(0.22), 0.0, none);
+                    cx.painter.circle(c, 4.0, light, 0.0, none);
+                }
+                Dot::Up => cx.painter.circle(c, 4.0, up, 0.0, none),
+                Dot::Down => cx.painter.circle(c, 4.25, none, 1.5, down),
+                Dot::Unknown => cx.painter.circle(c, 4.25, none, 1.5, quiet.with_alpha(0.55)),
+            }
+        })),
+    );
+}
+
+/// One list row: what `lead` draws, a title, a line under it and a note on
+/// the right. `id` must be unique in the list. Returns true when clicked.
 #[allow(clippy::too_many_arguments)]
 pub fn item_row(
     ui: &mut Ui,
     id: impl std::hash::Hash,
-    glyph: Glyph,
+    lead: impl FnOnce(&mut Ui),
     title: &str,
     sub: &str,
+    typed: bool,
     flag: Option<(&str, Color)>,
     selected: bool,
     appear: f32,
@@ -651,11 +762,12 @@ pub fn item_row(
     let ix = ui.interact(id, Sense::CLICK, false);
     let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.2, Ease::Out);
     let sel = ui.fade(id, 1, selected, 0.14, 0.14, Ease::Out);
-    let (hov, sel_c) = (ui.color(Token::Hover), ui.color(Token::Accent).with_alpha(0.10));
+    let ink = ui.color(Token::TextSecondary);
+    let (hov, sel_c) = (ink.with_alpha(0.07), ink.with_alpha(0.16));
     let offset = vec2(0.0, (1.0 - appear) * 8.0);
     ui.column().fill_width().layer(appear, offset).show(|ui| {
         ui.begin(
-            Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(10.0, 8.0), gap: 11.0, align: Align::Center, ..Style::default() },
+            Style { dir: Dir::Row, width: Size::FILL, height: Size::Fixed(52.0), pad: Sides::xy(10.0, 0.0), gap: 12.0, align: Align::Center, ..Style::default() },
             Some(id),
             Sense::CLICK,
             CursorIcon::Pointer,
@@ -665,50 +777,61 @@ pub fn item_row(
                 cx.painter.rrect(r, Corners::all(10.0), fill, 0.0, Color::TRANSPARENT);
             })),
         );
-        match glyph {
-            Glyph::Letter(l) => ring_glyph(ui, l, None, 34.0, sel),
-            Glyph::Icon(i) => ring_glyph(ui, "", Some(i), 34.0, sel),
-        }
+        lead(ui);
         ui.column().fill_width().gap(1).show(|ui| {
             let fg = ui.color(Token::Foreground);
-            let st = ui.text_style(TextRole::BodyStrong);
+            let mut st = ui.text_style(TextRole::BodyStrong);
+            st.size = 14.0;
+            st.line_height = 18.0;
             ui.text_leaf(title.to_owned(), st, fg, false, true, Style { width: Size::FILL, ..Style::default() });
-            let muted = ui.color(Token::TextMuted);
-            let mut ms = ui.text_style(TextRole::Mono);
-            ms.size = 11.5;
-            ms.line_height = 16.0;
-            ui.text_leaf(sub.to_owned(), ms, muted, false, true, Style { width: Size::FILL, ..Style::default() });
+            if !sub.is_empty() {
+                let c = ui.color(Token::TextSecondary);
+                let mut ms = ui.text_style(if typed { TextRole::Mono } else { TextRole::Body });
+                ms.size = if typed { 12.0 } else { 12.5 };
+                ms.line_height = 17.0;
+                ui.text_leaf(sub.to_owned(), ms, c, false, true, Style { width: Size::FILL, ..Style::default() });
+            }
         });
         if let Some((f, c)) = flag {
-            mono(ui, f, 10.5, c);
+            small(ui, f, 12.5, c);
         }
         ui.end();
     });
     ix.clicked
 }
 
-/// Dithered strength meter and bit count for a password or passphrase.
+/// How strong a password is, in a word, with four bars.
 pub fn strength_meter(ui: &mut Ui, pw: &str) {
     use wardlight_vault::generator::{self, Strength};
-    let bits = generator::estimate_bits(pw);
-    let on = if pw.is_empty() { 0 } else { ((bits / 15.0).round() as usize).clamp(1, 8) };
-    let color = match generator::strength(pw) {
-        Strength::VeryWeak | Strength::Weak => ui.color(Token::Danger),
-        Strength::Fair => ui.color(Token::Warning),
-        _ => ui.color(Token::Success),
+    let (on, color) = match generator::strength(pw) {
+        Strength::VeryWeak => (1, ui.color(Token::Danger)),
+        Strength::Weak => (1, ui.color(Token::Danger)),
+        Strength::Fair => (2, lit_text(ui)),
+        Strength::Strong => (3, ui.color(Token::Success)),
+        _ => (4, ui.color(Token::Success)),
     };
-    dither_meter(ui, 8, on, color, vec2(9.0, 9.0));
-    let c = ui.color(Token::TextMuted);
-    let mut st = ui.text_style(TextRole::Mono);
-    st.line_height = st.line_height * 11.0 / st.size;
-    st.size = 11.0;
-    ui.text_leaf(format!("{} bits", bits.round() as u32), st, c, false, false, Style::default());
+    let on = if pw.is_empty() { 0 } else { on };
+    let track = ui.color(Token::Track);
+    ui.leaf(
+        Style::default(),
+        vec2(4.0 * 18.0 + 9.0, 5.0),
+        None,
+        Sense::NONE,
+        CursorIcon::Default,
+        Some(Box::new(move |cx, r| {
+            for i in 0..4 {
+                let x = r.min.x + i as f32 * 21.0;
+                let c = if i < on { color } else { track };
+                cx.painter.rrect(Rect { min: vec2(x, r.min.y), max: vec2(x + 18.0, r.max.y) }, Corners::all(2.5), c, 0.0, Color::TRANSPARENT);
+            }
+        })),
+    );
 }
 
-/// A small mono label above a field (dialogs).
+/// A label above a field (dialogs).
 pub fn field_label(ui: &mut Ui, s: &str) {
-    let c = ui.color(Token::TextMuted);
-    mono(ui, s, 11.0, c);
+    let c = ui.color(Token::TextSecondary);
+    text(ui, capital(s), TextRole::Body, Some(13.0), c);
 }
 
 /// A flat tinted note with an icon: amber for cautions, red for danger.
@@ -753,22 +876,34 @@ pub fn code_block(ui: &mut Ui, s: impl Into<String>) {
     ui.end();
 }
 
-/// Short form of a `SHA256:…` fingerprint for list rows.
-pub fn short_fp(fp: &str) -> String {
-    let body = fp.strip_prefix("SHA256:").unwrap_or(fp);
-    let n = body.chars().count();
-    if n <= 10 {
-        return fp.to_owned();
-    }
-    let head: String = body.chars().take(4).collect();
-    let tail: String = body.chars().skip(n - 3).collect();
-    format!("SHA256:{head}…{tail}")
+/// Secondary text that wraps and fills the width.
+pub fn wrap_text(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
+    wrapped(ui, s, TextRole::Body, size.max(12.5), color);
 }
 
-/// Mono text that wraps and fills the width.
-pub fn mono_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
-    let mut st = ui.text_style(TextRole::Mono);
+/// Typed text (addresses, fingerprints) that wraps.
+pub fn code_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color) {
+    wrapped(ui, s, TextRole::Mono, size, color);
+}
+
+fn wrapped(ui: &mut Ui, s: impl Into<String>, role: TextRole, size: f32, color: Color) {
+    let mut st = ui.text_style(role);
     st.line_height = (st.line_height * size / st.size).round();
     st.size = size;
     ui.text_leaf(s, st, color, true, false, Style { width: Size::FILL, ..Style::default() });
+}
+
+#[cfg(test)]
+mod tests {
+    /// A misspelled icon name draws nothing, so check the ones we use.
+    #[test]
+    fn icons_exist() {
+        let ts = lumen_text::TextSystem::new();
+        for name in [
+            "activity", "file-down", "map", "pencil", "trash-2", "play", "fingerprint", "user-round", "server", "sliders-horizontal", "download", "chevron-right", "chevron-left", "lock", "check", "copy", "plus", "x",
+            "star", "star-off", "arrow-up-right", "key-round", "archive", "search", "wand-sparkles", "terminal", "arrow-right", "triangle-alert",
+        ] {
+            assert!(ts.icon_char(name).is_some(), "no icon called {name}");
+        }
+    }
 }

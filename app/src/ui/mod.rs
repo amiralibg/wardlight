@@ -1,16 +1,23 @@
 //! The lumen side of Wardlight: everything under the title bar.
 
 pub mod kit;
+pub mod approve;
 mod backups;
+pub mod brands;
 pub mod generator;
 mod hosts;
 mod keys;
-mod palette;
+pub mod palette;
 mod passwords;
+pub mod quick;
+pub mod scene;
+mod servers;
 mod settings;
 mod shell;
 mod unlock;
 mod update;
+
+pub use hosts::{connect, keep_config as keep_ssh_config};
 
 use lumen_gpui::lumen_core::{Accent, Color, Look, Mode, Token, Ui};
 
@@ -40,7 +47,32 @@ impl Fit {
     }
 }
 
-/// The base look with Wardlight's near-black dark canvas and cool light one.
+impl Fit {
+    pub fn sidebar(self) -> f32 {
+        match self {
+            Fit::Wide => 216.0,
+            Fit::Medium => 92.0,
+            Fit::Narrow => 0.0,
+        }
+    }
+
+    /// The list column, or `None` when it has the window to itself.
+    pub fn list(self) -> Option<f32> {
+        match self {
+            Fit::Wide => Some(330.0),
+            Fit::Medium => Some(290.0),
+            Fit::Narrow => None,
+        }
+    }
+
+    /// What's left for the page. Worked out rather than measured: a measured
+    /// width is the last frame's, and a window at rest draws no next one.
+    pub fn page(self, ui: &Ui) -> f32 {
+        ui.screen_size().x - self.sidebar() - self.list().unwrap_or(0.0)
+    }
+}
+
+/// The base look in Wardlight's inks: night blue, and cool paper by day.
 pub fn ward_look(pref: LookPref, translucent: bool) -> Look {
     let mut look = match pref {
         LookPref::Native => Look::native(),
@@ -61,33 +93,47 @@ pub fn ward_look(pref: LookPref, translucent: bool) -> Look {
     if translucent {
         look.input.filled = 1.0;
     }
+    // Ink, in three steps: sidebar, list (kit::list_fill), page.
+    let ink = |v: u32, a: f32| Color::hex(v).with_alpha(a);
     let d = look.neutrals_mut(Mode::Dark);
-    d.background = Color::hex(0x030304);
-    d.surface = Color::hex(0x0B0B0E);
-    d.surface_raised = Color::hex(0x131317);
-    d.surface_muted = Color::hex(0x0F0F12);
-    d.track = Color::hex(0x1A1A1F);
-    d.control = if translucent { Color::rgba(1.0, 1.0, 1.0, 0.055) } else { Color::hex(0x131317) };
-    d.control_border = Color::rgba(1.0, 1.0, 1.0, 0.12);
-    d.border_subtle = Color::rgba(1.0, 1.0, 1.0, 0.07);
-    d.border = Color::rgba(1.0, 1.0, 1.0, 0.12);
-    d.border_strong = Color::rgba(1.0, 1.0, 1.0, 0.20);
-    d.text_secondary = Color::hex(0x959BAD);
-    d.text_muted = Color::hex(0x80869B);
+    d.background = Color::hex(0x10121A);
+    d.surface = Color::hex(0x181C28);
+    d.surface_raised = Color::hex(0x202534);
+    d.surface_muted = Color::hex(0x141722);
+    d.inverse_surface = Color::hex(0x2A3043);
+    d.inverse_foreground = Color::hex(0xEEF0F6);
+    d.track = Color::hex(0x2B3142);
+    d.control = if translucent { ink(0xC8D4FF, 0.07) } else { Color::hex(0x202534) };
+    d.control_border = ink(0xC8D4FF, 0.16);
+    d.border_subtle = ink(0xC8D4FF, 0.09);
+    d.border = ink(0xC8D4FF, 0.16);
+    d.border_strong = ink(0xC8D4FF, 0.24);
+    d.foreground = Color::hex(0xEEF0F6);
+    d.text_secondary = Color::hex(0xA9B0C3);
+    d.text_muted = Color::hex(0x868EA4);
     let l = look.neutrals_mut(Mode::Light);
-    l.background = Color::hex(0xECEEF3);
-    l.surface = Color::hex(0xFFFFFF);
-    l.surface_muted = Color::hex(0xF6F7FA);
-    l.control = if translucent { Color::rgba(0.0, 0.0, 0.0, 0.045) } else { Color::hex(0xFFFFFF) };
-    l.control_border = Color::rgba(0.0, 0.0, 0.0, 0.14);
-    l.text_secondary = Color::hex(0x5B6072);
-    l.text_muted = Color::hex(0x666B7C);
+    l.background = Color::hex(0xE7E9F0);
+    l.surface = Color::hex(0xFBFBFD);
+    l.surface_raised = Color::hex(0xFFFFFF);
+    l.surface_muted = Color::hex(0xF1F2F6);
+    l.inverse_surface = Color::hex(0x171A24);
+    l.inverse_foreground = Color::hex(0xEEF0F6);
+    l.track = Color::hex(0xDCDFE8);
+    l.control = if translucent { ink(0x1E2850, 0.05) } else { Color::hex(0xFFFFFF) };
+    l.control_border = ink(0x1E2850, 0.18);
+    l.border_subtle = ink(0x1E2850, 0.10);
+    l.border = ink(0x1E2850, 0.18);
+    l.border_strong = ink(0x1E2850, 0.26);
+    l.foreground = Color::hex(0x171A24);
+    l.text_secondary = Color::hex(0x4E5568);
+    l.text_muted = Color::hex(0x646C82);
     look
 }
 
-fn accent(pref: AccentPref, mode: Mode) -> Accent {
+fn accent(pref: AccentPref, _mode: Mode) -> Accent {
     match pref {
-        AccentPref::Ward => Accent::Custom(if mode == Mode::Dark { 0xAEBBFF } else { 0x25306A }),
+        // The light itself, in both modes.
+        AccentPref::Ward => Accent::Custom(0xFFB547),
         AccentPref::Blue => Accent::Blue,
         AccentPref::Violet => Accent::Violet,
         AccentPref::Green => Accent::Green,
@@ -178,6 +224,9 @@ fn root_inner(ui: &mut Ui, app: &mut App) {
         Phase::Locked(_) => unlock::unlock(ui, app),
         Phase::Open(_) => main(ui, app, fit),
     }
+    for (title, text) in std::mem::take(&mut app.notices) {
+        ui.toast(lumen_gpui::lumen_core::widgets::Toast::new(title).description(text).danger());
+    }
     update::dialog(ui, app);
     if app.is_open() {
         generator::dialog(ui, app);
@@ -199,7 +248,7 @@ fn main(ui: &mut Ui, app: &mut App, fit: Fit) {
             }
         });
         shell::narrow_nav(ui, app, fit);
-        shell::status_bar(ui, app, fit);
+        shell::clipboard(ui, app);
     });
     palette::view(ui, app, run_command);
 }

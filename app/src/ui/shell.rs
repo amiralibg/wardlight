@@ -1,37 +1,33 @@
-//! Sidebar and status bar.
+//! The sidebar, and what floats over every screen: the clipboard countdown.
 
 use lumen_gpui::lumen_core::input::CursorIcon;
 use lumen_gpui::lumen_core::layout::{Dir, Size, Style};
 use lumen_gpui::lumen_core::math::Corners;
+use lumen_gpui::lumen_core::theme::Elevation;
 use lumen_gpui::lumen_core::ui::Sense;
-use lumen_gpui::lumen_core::{Align, Color, Ease, Rect, Sides, TextRole, Token, Ui, vec2};
+use lumen_gpui::lumen_core::{Align, Color, Ease, Justify, Mode, Rect, Sides, TextRole, Token, Ui, vec2};
 
 use super::{Fit, kit};
 use crate::state::{App, Section};
 
-fn cmd() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }
-}
-
-/// One navigation row: a 3-px accent bar when selected, icon, label, hint.
+/// One navigation row: icon, label, and a number on the right.
 #[allow(clippy::too_many_arguments)]
-fn nav_row(ui: &mut Ui, key: &str, icon: &str, label: &str, hint: &str, selected: bool, rail: bool, mono_label: bool) -> bool {
+fn nav_row(ui: &mut Ui, key: &str, icon: &str, label: &str, right: &str, alert: bool, selected: bool, rail: bool) -> bool {
     let id = ui.make_id(("nav", key));
     let ix = ui.interact(id, Sense::CLICK, false);
     let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
-    let sel = ui.fade(id, 1, selected, 0.16, 0.16, Ease::Out);
-    let bar = ui.spring(id, 2, if selected { 18.0 } else { 0.0 }, ui.motion().snappy);
-    let acc = ui.color(Token::Accent);
-    let hov = ui.color(Token::Hover);
-    let height = if mono_label { 28.0 } else { 32.0 };
+    let sel = ui.fade(id, 1, selected, 0.14, 0.14, Ease::Out);
+    let ink = ui.color(Token::TextSecondary);
+    let sub = icon.is_empty();
     ui.begin(
         Style {
             dir: Dir::Row,
-            width: if rail { Size::Fixed(44.0) } else { Size::FILL },
-            height: Size::Fixed(height),
-            pad: Sides::xy(10.0, 0.0),
+            width: if rail { Size::Fixed(40.0) } else { Size::FILL },
+            height: Size::Fixed(if sub { 30.0 } else { 34.0 }),
+            pad: Sides::xy(if rail { 0.0 } else { 10.0 }, 0.0),
             gap: 10.0,
             align: Align::Center,
+            justify: if rail { Justify::Center } else { Justify::Start },
             ..Style::default()
         },
         Some(id),
@@ -39,39 +35,57 @@ fn nav_row(ui: &mut Ui, key: &str, icon: &str, label: &str, hint: &str, selected
         CursorIcon::Pointer,
         false,
         Some(Box::new(move |cx, r| {
-            cx.painter.rrect(r, Corners::all(8.0), Color::TRANSPARENT.mix(hov, hover * (1.0 - sel)), 0.0, Color::TRANSPARENT);
-            if bar > 0.5 {
-                let x = if rail { r.min.x - 6.0 } else { r.min.x - 8.0 };
-                let y = r.center().y - bar / 2.0;
-                cx.painter.rrect(
-                    Rect { min: vec2(x, y), max: vec2(x + 3.0, y + bar) },
-                    Corners([0.0, 3.0, 3.0, 0.0]),
-                    acc,
-                    0.0,
-                    Color::TRANSPARENT,
-                );
-            }
+            let fill = Color::TRANSPARENT.mix(ink.with_alpha(0.07), hover).mix(ink.with_alpha(0.16), sel);
+            cx.painter.rrect(r, Corners::all(9.0), fill, 0.0, Color::TRANSPARENT);
         })),
     );
-    let fg = ui.color(Token::TextSecondary).mix(ui.color(Token::Foreground), sel.max(hover));
-    if !icon.is_empty() {
-        let ic = ui.color(Token::TextMuted).mix(acc, sel);
-        ui.icon_leaf(icon, 16.0, ic);
+    let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
+    if !sub {
+        ui.icon_leaf(icon, 17.0, muted.mix(fg, sel));
     }
     if !rail {
-        if mono_label {
-            let mut st = ui.text_style(TextRole::Mono);
-            st.size = 12.0;
-            st.line_height = 16.0;
-            ui.text_leaf(label.to_owned(), st, fg, false, true, Style { width: Size::FILL, ..Style::default() });
-        } else {
-            let st = ui.text_style(TextRole::BodyStrong);
-            ui.text_leaf(label.to_owned(), st, fg, false, true, Style { width: Size::FILL, ..Style::default() });
+        let mut st = ui.text_style(if sub { TextRole::Body } else { TextRole::BodyStrong });
+        st.size = 14.0;
+        st.line_height = 18.0;
+        ui.text_leaf(label.to_owned(), st, ink.mix(fg, sel.max(hover * 0.6)), false, true, Style { width: Size::FILL, ..Style::default() });
+        if !right.is_empty() {
+            let c = if alert { kit::lit_text(ui) } else { muted };
+            kit::text(ui, right, if alert { TextRole::BodyStrong } else { TextRole::Body }, Some(13.0), c);
         }
-        if !hint.is_empty() {
-            let c = ui.color(Token::TextMuted);
-            kit::mono(ui, hint, 10.5, c);
-        }
+    }
+    ui.end();
+    ix.clicked
+}
+
+/// The search field's look-alike that opens the palette.
+fn find(ui: &mut Ui, rail: bool) -> bool {
+    let id = ui.make_id("nav-search");
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
+    let ink = ui.color(Token::TextSecondary);
+    let muted = ui.color(Token::TextMuted);
+    ui.begin(
+        Style {
+            dir: Dir::Row,
+            width: if rail { Size::Fixed(40.0) } else { Size::FILL },
+            height: Size::Fixed(34.0),
+            pad: Sides::xy(if rail { 0.0 } else { 10.0 }, 0.0),
+            gap: 10.0,
+            align: Align::Center,
+            justify: if rail { Justify::Center } else { Justify::Start },
+            ..Style::default()
+        },
+        Some(id),
+        Sense::CLICK,
+        CursorIcon::Pointer,
+        false,
+        Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(9.0), ink.with_alpha(0.07 + 0.05 * hover), 0.0, Color::TRANSPARENT))),
+    );
+    ui.icon_leaf("search", 15.0, ink);
+    if !rail {
+        kit::text(ui, "Search", TextRole::Body, Some(14.0), ink);
+        ui.spacer();
+        kit::small(ui, kit::cmd("K"), 12.5, muted);
     }
     ui.end();
     ix.clicked
@@ -82,125 +96,199 @@ pub fn sidebar(ui: &mut Ui, app: &mut App, fit: Fit) {
         return;
     }
     let rail = fit == Fit::Medium;
+    let fix = app.health_count();
+    let update = match &app.updater.status {
+        crate::update::Status::Available(r) if !app.updater.dialog => Some(r.version.clone()),
+        _ => None,
+    };
+    let lock_in = app.lock_in();
+    let auto = app.settings.auto_lock_min;
+    let demo = app.demo;
     let Some(o) = app.open() else { return };
     let section = o.section;
-    let counts = |s: Section| match s {
-        Section::Passwords => o.vault.entries.len(),
-        Section::SshKeys => o.vault.ssh_keys.len(),
-        Section::SshHosts => o.vault.ssh_hosts.len(),
-        _ => 0,
-    };
-    let _ = counts;
     let folders: Vec<(String, usize)> = o
         .vault
         .all_folders()
         .into_iter()
-        .map(|f| {
-            let n = o.vault.entries.iter().filter(|e| e.folder.as_deref() == Some(f.as_str())).count();
-            (f, n)
-        })
+        .map(|f| (f.clone(), o.vault.entries.iter().filter(|e| e.folder.as_deref() == Some(f.as_str())).count()))
         .collect();
-    let mut tags: Vec<(String, usize)> =
-        o.vault.entries.iter().flat_map(|e| e.tags.iter().cloned()).fold(Vec::new(), |mut acc: Vec<(String, usize)>, t| {
-            match acc.iter_mut().find(|(n, _)| *n == t) {
+    let count = |tags: &mut dyn Iterator<Item = &String>| {
+        let mut v: Vec<(String, usize)> = Vec::new();
+        for t in tags {
+            match v.iter_mut().find(|(n, _)| n == t) {
                 Some(x) => x.1 += 1,
-                None => acc.push((t, 1)),
+                None => v.push((t.clone(), 1)),
             }
-            acc
-        });
-    tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let (sel_folder, sel_tag) = (o.pw.folder.clone(), o.pw.tag.clone());
-    let mut host_tags: Vec<(String, usize)> = Vec::new();
-    for t in o.vault.ssh_hosts.iter().flat_map(|h| h.tags.iter()) {
-        match host_tags.iter_mut().find(|(n, _)| n == t) {
-            Some(x) => x.1 += 1,
-            None => host_tags.push((t.clone(), 1)),
         }
-    }
-    host_tags.sort_by(|a, b| a.0.cmp(&b.0));
-    let sel_host_tag = o.hosts.tag.clone();
-    let mut pick_host_tag: Option<Option<String>> = None;
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v
+    };
+    let tags = count(&mut o.vault.entries.iter().flat_map(|e| e.tags.iter()));
+    let host_tags = count(&mut o.vault.ssh_hosts.iter().flat_map(|h| h.tags.iter()));
+    let (sel_folder, sel_tag, sel_host_tag) = (o.pw.folder.clone(), o.pw.tag.clone(), o.hosts.tag.clone());
+    let save_error = o.save_error.clone();
+    let n = |s: Section| match s {
+        Section::Passwords => o.vault.entries.len(),
+        Section::SshHosts => o.vault.ssh_hosts.len(),
+        Section::SshKeys => o.vault.ssh_keys.len(),
+        _ => 0,
+    };
+    let counts: Vec<(Section, usize)> = Section::NAV.iter().map(|s| (*s, n(*s))).collect();
 
-    let width = if rail { 60.0 } else { 212.0 };
     let mut go: Option<Section> = None;
+    let (mut palette, mut lock, mut open_update, mut show_fix) = (false, false, false, false);
     let mut pick_folder: Option<Option<String>> = None;
     let mut pick_tag: Option<Option<String>> = None;
-    ui.column().width(width).fill_height().pad(Sides { left: if rail { 6.0 } else { 8.0 }, right: if rail { 6.0 } else { 8.0 }, top: 12.0, bottom: 10.0 }).gap(1).show(|ui| {
-        for s in Section::ALL {
-            let hint = format!("{}{}", cmd(), s.shortcut());
-            if nav_row(ui, s.slug(), s.icon(), s.name(), &hint, s == section, rail, false) {
-                go = Some(s);
+    let mut pick_host_tag: Option<Option<String>> = None;
+    // Room for the window's own buttons.
+    let top = if app.mac_chrome { 50.0 } else { 14.0 };
+    let pad = if rail { Sides { left: 26.0, right: 26.0, top, bottom: 14.0 } } else { Sides { left: 12.0, right: 12.0, top, bottom: 12.0 } };
+    ui.column().width(fit.sidebar()).fill_height().pad(pad).gap(1).show(|ui| {
+        palette = find(ui, rail);
+        ui.row().height(12.0).show(|_| {});
+        for (s, n) in &counts {
+            let right = if *n > 0 { n.to_string() } else { String::new() };
+            if nav_row(ui, s.slug(), s.icon(), s.name(), &right, false, *s == section, rail) {
+                go = Some(*s);
+            }
+        }
+        if fix > 0 && nav_row(ui, "health", "activity", "Health", &format!("{fix} to fix"), true, false, rail) {
+            show_fix = true;
+        }
+        ui.column().fill().show(|ui| {
+            if rail {
+                return;
+            }
+            ui.scroll("sidebar-sub").show(|ui| {
+                ui.column().fill_width().gap(1).show(|ui| {
+                    let group = |ui: &mut Ui, title: &str, kind: &str, items: &[(String, usize)], sel: &Option<String>, pick: &mut Option<Option<String>>| {
+                        if items.is_empty() {
+                            return;
+                        }
+                        kit::group_label(ui, title);
+                        for (t, n) in items {
+                            let on = sel.as_deref() == Some(t.as_str());
+                            if nav_row(ui, &format!("{kind}/{t}"), "", &kit::capital(t), &n.to_string(), false, on, false) {
+                                *pick = Some(if on { None } else { Some(t.clone()) });
+                            }
+                        }
+                    };
+                    match section {
+                        Section::SshHosts => group(ui, "Groups", "host-tag", &host_tags, &sel_host_tag, &mut pick_host_tag),
+                        Section::Passwords => {
+                            group(ui, "Folders", "folder", &folders, &sel_folder, &mut pick_folder);
+                            group(ui, "Tags", "tag", &tags, &sel_tag, &mut pick_tag);
+                        }
+                        _ => {}
+                    }
+                });
+            });
+        });
+        if let Some(e) = &save_error
+            && !rail
+        {
+            kit::note(ui, "triangle-alert", format!("Not saved: {e}"), true);
+        }
+        if let Some(v) = &update {
+            if rail {
+                open_update = kit::icon_button(ui, "update", "download", &format!("Wardlight {v} is out"));
+            } else if nav_row(ui, "update", "download", "Update", v, true, false, false) {
+                open_update = true;
             }
         }
         if rail {
+            lock = lock_ring(ui, lock_in.map(|d| d.as_secs_f32() / (auto.max(1) * 60) as f32));
+            if kit::icon_button(ui, "settings", "sliders-horizontal", "Settings") {
+                go = Some(Section::Settings);
+            }
             return;
         }
-        let has_sub = (section == Section::SshHosts && !host_tags.is_empty())
-            || (section == Section::Passwords && (!folders.is_empty() || !tags.is_empty()));
-        if !has_sub {
-            return;
-        }
-        ui.scroll("sidebar-sub").show(|ui| {
-            ui.column().fill_width().gap(1).show(|ui| {
-                if section == Section::SshHosts && !host_tags.is_empty() {
-                    kit::group_label(ui, "Tags");
-                    for (t, n) in &host_tags {
-                        let on = sel_host_tag.as_deref() == Some(t.as_str());
-                        if nav_row(ui, &format!("host-tag/{t}"), "", &format!("#{t}"), &n.to_string(), on, false, true) {
-                            pick_host_tag = Some(if on { None } else { Some(t.clone()) });
-                        }
-                    }
-                }
-                if section == Section::Passwords {
-                    if !folders.is_empty() {
-                        kit::group_label(ui, "Folders");
-                        for (f, n) in &folders {
-                            let on = sel_folder.as_deref() == Some(f.as_str());
-                            if nav_row(ui, &format!("folder/{f}"), "", &format!("{f}/"), &n.to_string(), on, false, true) {
-                                pick_folder = Some(if on { None } else { Some(f.clone()) });
-                            }
-                        }
-                    }
-                    if !tags.is_empty() {
-                        kit::group_label(ui, "Tags");
-                        for (t, n) in &tags {
-                            let on = sel_tag.as_deref() == Some(t.as_str());
-                            if nav_row(ui, &format!("tag/{t}"), "", &format!("#{t}"), &n.to_string(), on, false, true) {
-                                pick_tag = Some(if on { None } else { Some(t.clone()) });
-                            }
-                        }
-                    }
-                }
+        ui.row().fill_width().gap(10).pad(Sides { left: 4.0, right: 0.0, top: 8.0, bottom: 0.0 }).align(Align::Center).show(|ui| {
+            lock = lock_ring(ui, lock_in.map(|d| d.as_secs_f32() / (auto.max(1) * 60) as f32));
+            let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
+            ui.column().fill_width().show(|ui| {
+                kit::text(ui, if demo { "Demo vault" } else { "Unlocked" }, TextRole::BodyStrong, Some(13.0), fg);
+                let left = match lock_in.map(|d| d.as_secs()) {
+                    None => "Stays open".to_owned(),
+                    Some(s) if s < 60 => format!("Locks in {s} s"),
+                    Some(s) => format!("Locks in {} min", s.div_ceil(60)),
+                };
+                kit::small(ui, left, 12.5, sec);
             });
+            if kit::icon_button(ui, "settings", "sliders-horizontal", "Settings") {
+                go = Some(Section::Settings);
+            }
         });
     });
-    if let Some(o) = app.open_mut() {
-        if let Some(s) = go {
-            o.section = s;
+    if let Some(d) = lock_in {
+        // By the second in the last minute, by the minute before.
+        let s = d.as_secs();
+        ui.request_repaint_after(if s < 60 { 1.0 } else { (s % 60).max(1) as f64 });
+    }
+    if palette {
+        app.palette = true;
+    }
+    if open_update {
+        app.updater.dialog = true;
+    }
+    if lock {
+        app.lock();
+        return;
+    }
+    let Some(o) = app.open_mut() else { return };
+    if let Some(s) = go {
+        // Servers again, from a server: back to the map.
+        if s == Section::SshHosts && o.section == Section::SshHosts {
+            o.hosts.map = true;
         }
-        if let Some(f) = pick_folder {
-            o.pw.folder = f;
-            o.pw.tag = None;
-        }
-        if let Some(t) = pick_tag {
-            o.pw.tag = t;
-            o.pw.folder = None;
-        }
-        if let Some(t) = pick_host_tag {
-            o.hosts.tag = t;
-            o.hosts.shown_at = 0.0;
-        }
+        o.section = s;
+    }
+    if show_fix {
+        o.section = Section::Passwords;
+        o.pw.filter = 3;
+        o.pw.folder = None;
+        o.pw.tag = None;
+    }
+    if let Some(f) = pick_folder {
+        o.pw.folder = f;
+        o.pw.tag = None;
+    }
+    if let Some(t) = pick_tag {
+        o.pw.tag = t;
+        o.pw.folder = None;
+    }
+    if let Some(t) = pick_host_tag {
+        o.hosts.tag = t;
+        o.hosts.shown_at = 0.0;
     }
 }
 
-fn ago(ms: i64) -> String {
-    let s = (wardlight_vault::time::now_ms() - ms).max(0) / 1000;
-    match s {
-        0..=9 => "just now".into(),
-        10..=59 => format!("{s}s ago"),
-        60..=3599 => format!("{}m ago", s / 60),
-        _ => format!("{}h ago", s / 3600),
-    }
+/// The ward in the corner: its ticks are the time left. Click to lock.
+fn lock_ring(ui: &mut Ui, left: Option<f32>) -> bool {
+    let id = ui.make_id("lock-ring");
+    let ix = ui.interact(id, Sense::CLICK, false);
+    let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
+    let track = ui.color(Token::Border);
+    let (light, ink) = (kit::core(ui), ui.color(Token::TextSecondary).mix(ui.color(Token::Foreground), hover));
+    let lit = (left.unwrap_or(1.0) * 30.0).ceil();
+    ui.leaf(
+        Style::default(),
+        vec2(38.0, 38.0),
+        Some(id),
+        Sense::CLICK,
+        CursorIcon::Pointer,
+        Some(Box::new(move |cx, r| {
+            let c = r.center();
+            for i in 0..30 {
+                let a = i as f32 / 30.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let d = vec2(a.cos(), a.sin());
+                cx.painter.polyline(&[c + d * 13.5, c + d * 17.5], 1.7, if (i as f32) < lit { light } else { track });
+            }
+            kit::paint_mark(cx.painter, c, 18.0 / 64.0, ink, light, 1.0);
+        })),
+    );
+    kit::tip(ui, id, "Lock now", Some(kit::cmd("L")));
+    ix.clicked
 }
 
 /// Compact bottom section bar when the sidebar hides on narrow windows.
@@ -210,18 +298,9 @@ pub fn narrow_nav(ui: &mut Ui, app: &mut App, fit: Fit) {
     }
     let Some(section) = app.open().map(|o| o.section) else { return };
     let line = ui.color(Token::BorderSubtle);
-    let acc = ui.color(Token::Accent);
     let mut go = None;
     ui.begin(
-        Style {
-            dir: Dir::Row,
-            width: Size::FILL,
-            height: Size::Fixed(46.0),
-            pad: Sides::xy(6.0, 4.0),
-            gap: 2.0,
-            align: Align::Center,
-            ..Style::default()
-        },
+        Style { dir: Dir::Row, width: Size::FILL, height: Size::Fixed(54.0), pad: Sides::xy(8.0, 5.0), gap: 2.0, align: Align::Center, ..Style::default() },
         None,
         Sense::NONE,
         CursorIcon::Default,
@@ -233,38 +312,20 @@ pub fn narrow_nav(ui: &mut Ui, app: &mut App, fit: Fit) {
         let id = ui.make_id(("narrow-nav", s.slug()));
         let ix = ui.interact(id, Sense::CLICK, false);
         let hover = ui.fade(id, 0, ix.hovered, 0.1, 0.18, Ease::Out);
-        let hov = ui.color(Token::Hover);
-        let sel_bg = acc.with_alpha(0.12);
-        let short = match s {
-            Section::Passwords => "Logins",
-            Section::SshKeys => "Keys",
-            Section::SshHosts => "Hosts",
-            Section::Backups => "Backups",
-            Section::Settings => "Settings",
-        };
+        let ink = ui.color(Token::TextSecondary);
         ui.begin(
-            Style {
-                dir: Dir::Column,
-                width: Size::FILL,
-                height: Size::FILL,
-                gap: 2.0,
-                align: Align::Center,
-                justify: lumen_gpui::lumen_core::Justify::Center,
-                ..Style::default()
-            },
+            Style { dir: Dir::Column, width: Size::FILL, height: Size::FILL, gap: 2.0, align: Align::Center, justify: Justify::Center, ..Style::default() },
             Some(id),
             Sense::CLICK,
             CursorIcon::Pointer,
             false,
             Some(Box::new(move |cx, r| {
-                let fill = if on { sel_bg } else { Color::TRANSPARENT.mix(hov, hover) };
-                cx.painter.rrect(r, Corners::all(8.0), fill, 0.0, Color::TRANSPARENT);
+                cx.painter.rrect(r, Corners::all(9.0), ink.with_alpha(if on { 0.16 } else { 0.07 * hover }), 0.0, Color::TRANSPARENT);
             })),
         );
-        let ic = if on { acc } else { ui.color(Token::TextMuted) };
         let fg = if on { ui.color(Token::Foreground) } else { ui.color(Token::TextMuted) };
-        ui.icon_leaf(s.icon(), 15.0, ic);
-        kit::mono(ui, short, 9.5, fg);
+        ui.icon_leaf(s.icon(), 17.0, fg);
+        kit::text(ui, if s == Section::SshKeys { "Keys" } else { s.name() }, TextRole::Body, Some(11.5), fg);
         ui.end();
         if ix.clicked {
             go = Some(s);
@@ -276,131 +337,42 @@ pub fn narrow_nav(ui: &mut Ui, app: &mut App, fit: Fit) {
         o.pw.detail = false;
         o.keys.detail = false;
         o.hosts.detail = false;
+        o.hosts.map = false;
     }
 }
 
-/// The bottom bar: vault state on the left, clipboard and auto-lock countdowns on the right.
-pub fn status_bar(ui: &mut Ui, app: &mut App, fit: Fit) {
-    let line = ui.color(Token::BorderSubtle);
-    let muted = ui.color(Token::TextMuted);
-    let ok = ui.color(Token::Success);
-    let bad = ui.color(Token::Danger);
-    let core = kit::core(ui);
-    let Some(o) = app.open() else { return };
-    let narrow = fit == Fit::Narrow;
-    let total_items = o.vault.entries.len() + o.vault.ssh_keys.len() + o.vault.ssh_hosts.len();
-    let left = if narrow {
-        match &o.save_error {
-            Some(_) => "save failed".into(),
-            None => format!("{total_items} items"),
+/// "Password copied", with a ring that runs out when the clipboard clears.
+pub fn clipboard(ui: &mut Ui, app: &App) {
+    let Some(c) = app.clip.status() else { return };
+    ui.request_repaint_after(0.5);
+    let screen = ui.screen_size();
+    let (w, h) = (286.0, 60.0);
+    let bottom = if app.narrow { 78.0 } else { 24.0 };
+    let at = Rect::from_xywh(screen.x - w - 24.0, screen.y - h - bottom, w, h);
+    let (fill, line) = (ui.color(Token::InverseSurface), ui.color(Token::Border));
+    let (fg, sub) = (ui.color(Token::InverseForeground), ui.color(Token::InverseForeground).with_alpha(0.72));
+    let shadow = Elevation::Level3.shadows(if ui.mode() == Mode::Dark { 1.0 } else { 0.0 }, ui.color(Token::ShadowInk));
+    let (lit, light, track) = ((c.remaining * 30.0).ceil(), Color::hex(0xFFB547), ui.color(Token::InverseForeground).with_alpha(0.22));
+    let title = format!("{} copied", kit::capital(&c.what));
+    let text = format!("Cleared from the clipboard in {} s", c.secs_left);
+    let mut a = ui.text_style(TextRole::BodyStrong);
+    (a.size, a.line_height) = (13.5, 18.0);
+    let mut b = ui.text_style(TextRole::Body);
+    (b.size, b.line_height) = (12.5, 17.0);
+    let paint = move |cx: &mut lumen_gpui::lumen_core::ui::PaintCx, _: Rect| {
+        cx.painter.shadows(at, Corners::all(14.0), &shadow);
+        cx.painter.rrect(at, Corners::all(14.0), fill, 1.0, line);
+        let c = vec2(at.min.x + 30.0, at.center().y);
+        for i in 0..30 {
+            let t = i as f32 / 30.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let d = vec2(t.cos(), t.sin());
+            cx.painter.polyline(&[c + d * 9.5, c + d * 14.0], 1.8, if (i as f32) < lit { light } else { track });
         }
-    } else {
-        format!(
-            "{} · {total_items} items · {}",
-            app.file.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            match &o.save_error {
-                Some(e) => format!("not saved: {e}"),
-                None => format!("saved {}", ago(o.saved_at)),
-            }
-        )
+        for (s, st, col, y) in [(&title, &a, fg, 12.0), (&text, &b, sub, 31.0)] {
+            let g = cx.galley(s, st);
+            cx.painter.text(cx.text, &g, vec2(at.min.x + 56.0, at.min.y + y), col);
+        }
     };
-    let save_failed = o.save_error.is_some();
-    let ssh_pending = o.hosts.pending.total();
-    let next_backup = app.next_backup_at();
-    let update_ver = match &app.updater.status {
-        crate::update::Status::Available(r) if !app.updater.dialog => Some(r.version.clone()),
-        _ => None,
-    };
-    let clip = app.clip.status();
-    let lock_in = app.lock_in();
-    let mut open_ssh_write = false;
-    ui.begin(
-        Style {
-            dir: Dir::Row,
-            width: Size::FILL,
-            height: Size::Fixed(28.0),
-            pad: Sides::xy(12.0, 0.0),
-            gap: if narrow { 10.0 } else { 14.0 },
-            align: Align::Center,
-            ..Style::default()
-        },
-        None,
-        Sense::NONE,
-        CursorIcon::Default,
-        false,
-        Some(Box::new(move |cx, r| cx.painter.rect(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 1.0) }, line))),
-    );
-    kit::status_dot(ui, if save_failed { bad } else { ok });
-    kit::mono(ui, left, 11.0, if save_failed { bad } else { muted });
-    if app.demo && !narrow {
-        kit::mono(ui, "demo vault", 11.0, core);
-    }
-    ui.spacer();
-    if let Some(v) = update_ver
-        && kit::key_chip(ui, "", &format!("Wardlight {v} available · update"), true)
-    {
-        app.updater.dialog = true;
-    }
-    if ssh_pending > 0 && !narrow {
-        let id = ui.make_id("status-ssh-pending");
-        let ix = ui.interact(id, Sense::CLICK, false);
-        let hover = ui.fade(id, 0, ix.hovered, 0.08, 0.16, Ease::Out);
-        let hov = ui.color(Token::Hover);
-        ui.begin(
-            Style { dir: Dir::Row, height: Size::Fixed(20.0), pad: Sides::xy(6.0, 0.0), align: Align::Center, ..Style::default() },
-            Some(id),
-            Sense::CLICK,
-            CursorIcon::Pointer,
-            false,
-            Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(4.0), Color::TRANSPARENT.mix(hov, hover), 0.0, Color::TRANSPARENT))),
-        );
-        kit::mono(ui, format!("~/.ssh/config: {ssh_pending} pending"), 11.0, core);
-        ui.end();
-        if ix.clicked {
-            open_ssh_write = true;
-        }
-    }
-    if !narrow && let Some(t) = next_backup {
-        let label = if t <= wardlight_vault::time::now_ms() { "backing up".to_owned() } else { format!("next backup {}", super::backups::when(t)) };
-        kit::mono(ui, label, 11.0, muted);
-    }
-    if let Some(c) = clip {
-        let fg = ui.color(Token::TextSecondary);
-        if !narrow {
-            kit::mono(ui, format!("{} on clipboard", c.what), 11.0, fg);
-        }
-        let track = ui.color(Token::Track);
-        let frac = c.remaining;
-        ui.leaf(
-            Style::default(),
-            vec2(if narrow { 48.0 } else { 72.0 }, 8.0),
-            None,
-            Sense::NONE,
-            CursorIcon::Default,
-            Some(Box::new(move |cx, r| {
-                cx.painter.rect(r, track);
-                let w = (r.width() * frac).round();
-                kit::dither(cx.painter, Rect { min: r.min, max: vec2(r.min.x + w, r.max.y) }, core);
-            })),
-        );
-        kit::mono(ui, format!("{}s", c.secs_left), 11.0, fg);
-        ui.request_repaint_after(0.25);
-    }
-    if let Some(d) = lock_in {
-        let s = d.as_secs();
-        let label = if s < 60 {
-            format!("auto-lock 0:{s:02}")
-        } else {
-            let mins = s.div_ceil(60);
-            format!("auto-lock {mins}m")
-        };
-        kit::mono(ui, label, 11.0, muted);
-        // Tick per second only in the final minute; otherwise once per minute to keep idle CPU near zero.
-        ui.request_repaint_after(if s < 60 { 1.0 } else { (s % 60).max(1) as f64 });
-    }
-    ui.end();
-    if open_ssh_write && let Some(o) = app.open_mut() {
-        o.section = Section::SshHosts;
-        o.hosts.auto_write = true;
-    }
+    // Above everything on the page.
+    ui.leaf(Style::default(), vec2(0.0, 0.0), None, Sense::NONE, CursorIcon::Default, Some(Box::new(move |cx, _| cx.defer(at, Box::new(paint)))));
 }

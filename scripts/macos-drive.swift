@@ -4,6 +4,7 @@
 //
 //   bounds                 print the window's x y w h (points)
 //   capture <out.png>      capture only this window (screencapture -l)
+//   capture-popup <out.png>  the small window on top (quick access, approval)
 //   move <x> <y>           pointer to window-relative point
 //   click <x> <y>          left click at window-relative point
 //   type <text>            type text (US layout, ASCII)
@@ -35,6 +36,21 @@ func window() -> (id: CGWindowID, frame: CGRect)? {
         if frame.width > 100 { return (id, frame) }
     }
     return nil
+}
+
+if args[2] == "capture-popup" {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    let mine = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int ?? 0) > 50 }
+    guard let id = mine.first?[kCGWindowNumber as String] as? CGWindowID, args.count > 3 else {
+        FileHandle.standardError.write("no popup\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    p.arguments = ["-x", "-o", "-l", String(id), args[3]]
+    try? p.run()
+    p.waitUntilExit()
+    exit(p.terminationStatus)
 }
 
 guard let (wid, frame) = window() else {

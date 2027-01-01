@@ -15,15 +15,15 @@ use zeroize::Zeroizing;
 
 use super::kit;
 use super::keys::tilde;
-use crate::config::{AccentPref, LookPref, ThemePref};
+use crate::config::{AccentPref, LookPref, QuickKey, TerminalPref, ThemePref};
+use wardlight_ssh::launch::Terminal;
 use crate::biometric;
-use crate::keychain;
 use crate::state::{App, ChangeForm, PickFor, PickKind, PickRequest};
 use crate::update::{CURRENT, Status};
 
 fn section(ui: &mut Ui, s: &str) {
-    let c = ui.color(Token::TextMuted);
-    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 22.0, bottom: 6.0 }).show(|ui| kit::mono(ui, s.to_uppercase(), 10.5, c));
+    let c = ui.color(Token::Foreground);
+    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 26.0, bottom: 8.0 }).show(|ui| kit::text(ui, kit::capital(s), TextRole::BodyStrong, Some(15.0), c));
 }
 
 /// Body text with a muted hint below it.
@@ -38,6 +38,10 @@ fn label(ui: &mut Ui, text: &str, hint: Option<&str>) {
         st.line_height = 17.0;
         ui.text_leaf(h.to_owned(), st, muted, true, false, Style { width: Size::FILL, ..Style::default() });
     }
+}
+
+fn capital_error(e: &str) -> String {
+    format!("{}.", kit::capital(e).trim_end_matches('.'))
 }
 
 /// A round accent swatch; a ring around the selected one. Returns true when clicked.
@@ -87,11 +91,16 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let update_available = matches!(app.updater.status, Status::Available(_));
     let update_line = match &app.updater.status {
         Status::Available(r) => format!("{} is available", r.version),
-        Status::UpToDate => "up to date".to_owned(),
-        Status::Checking => "checking…".to_owned(),
-        Status::Failed(_) => "the last check failed".to_owned(),
+        Status::UpToDate => "Up to date".to_owned(),
+        Status::Checking => "Checking…".to_owned(),
+        Status::Failed(_) => "The last check failed".to_owned(),
         _ => String::new(),
     };
+    let agent_error = app.agent_error.clone();
+    let agent_on = app.agent.is_some();
+    let quick_error = app.quick_error.clone();
+    let at_login = crate::desktop::login_item();
+    let mut set_login: Option<bool> = None;
     let s = &mut app.settings;
     let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 28.0, bottom: 30.0 };
     kit::panel(ui, |ui| {
@@ -99,7 +108,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
             kit::panel_column(ui, 760.0, pad, |ui| {
                 let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
                 kit::text(ui, "Settings", TextRole::Heading1, None, fg);
-                kit::mono(ui, "stored next to the vault, readable before unlock · nothing secret here", 12.0, muted);
+                kit::small(ui, "Kept next to the vault. Nothing here is secret.", 12.0, muted);
 
                 section(ui, "appearance");
                 kit::kv_row(ui, "theme", |ui| {
@@ -114,14 +123,13 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                 }, |_| {});
                 kit::kv_row(ui, "accent", |ui| {
                     ui.row().gap(4).align(Align::Center).show(|ui| {
-                        let dark = ui.mode() == lumen_gpui::lumen_core::Mode::Dark;
                         let swatches = [
-                            (AccentPref::Ward, if dark { 0xAEBBFF } else { 0x25306A }, "ward"),
-                            (AccentPref::Blue, 0x3B82F6, "blue"),
-                            (AccentPref::Violet, 0x8B5CF6, "violet"),
-                            (AccentPref::Green, 0x22C55E, "green"),
-                            (AccentPref::Amber, 0xF59E0B, "amber"),
-                            (AccentPref::Rose, 0xF43F5E, "rose"),
+                            (AccentPref::Ward, 0xFFB547, "Light"),
+                            (AccentPref::Blue, 0x3B82F6, "Blue"),
+                            (AccentPref::Violet, 0x8B5CF6, "Violet"),
+                            (AccentPref::Green, 0x22C55E, "Green"),
+                            (AccentPref::Amber, 0xF59E0B, "Amber"),
+                            (AccentPref::Rose, 0xF43F5E, "Rose"),
                         ];
                         let mut name = "";
                         for (pref, hex, n) in swatches {
@@ -133,7 +141,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                             }
                         }
                         let muted = ui.color(Token::TextMuted);
-                        ui.row().pad(Sides { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }).show(|ui| kit::mono(ui, name, 11.0, muted));
+                        ui.row().pad(Sides { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }).show(|ui| kit::small(ui, name, 11.0, muted));
                     });
                 }, |_| {});
                 kit::kv_row(ui, "translucency", |ui| {
@@ -147,22 +155,22 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                     ui.switch("", &mut s.translucent);
                 });
                 kit::kv_row(ui, "key hints", |ui| {
-                    label(ui, "Show single-key shortcuts next to actions", Some("C copy, T code, R reveal…"));
+                    label(ui, "Show single-key shortcuts next to actions", Some("Copy C, Show R, Copy code T"));
                 }, |ui| {
                     ui.switch("", &mut s.key_hints);
                 });
 
                 section(ui, "security");
                 kit::kv_row(ui, "auto-lock", |ui| {
-                    kit::segmented(ui, &mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "never")]);
+                    kit::segmented(ui, &mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "Never")]);
                 }, |_| {});
                 kit::kv_row(ui, "on sleep", |ui| label(ui, "Lock when the computer sleeps", None), |ui| {
                     ui.switch("", &mut s.lock_on_sleep);
                 });
                 kit::kv_row(ui, "clipboard", |ui| {
-                    kit::segmented(ui, &mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "never")]);
+                    kit::segmented(ui, &mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "Never")]);
                     let muted = ui.color(Token::TextMuted);
-                    kit::mono(ui, "cleared only if it still holds what Wardlight copied", 11.5, muted);
+                    kit::small(ui, "Only if it still holds what Wardlight copied", 11.5, muted);
                 }, |_| {});
                 let store_name = if cfg!(target_os = "macos") {
                     "the macOS Keychain"
@@ -206,23 +214,74 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                     });
                 }
                 kit::kv_row(ui, "master password", |ui| {
-                    let text = kdf.map(|k| format!("argon2id · {} MiB · {} passes", k.m_cost_kib / 1024, k.t_cost)).unwrap_or_default();
-                    kit::mono(ui, text, 12.5, muted);
+                    let text = kdf.map(|k| format!("Argon2id, {} MiB, {} passes", k.m_cost_kib / 1024, k.t_cost)).unwrap_or_default();
+                    kit::small(ui, text, 12.5, muted);
                 }, |ui| {
                     if kit::key_chip(ui, "", "change…", false) {
                         change = true;
                     }
                 });
 
+                section(ui, "SSH");
+                let restart = s.ssh_agent != agent_on;
+                kit::kv_row(ui, "agent", |ui| {
+                    let hint = match &agent_error {
+                        Some(e) => capital_error(e),
+                        None if restart => "Takes effect the next time Wardlight opens.".to_owned(),
+                        None => "ssh and git use the keys in your vault, and each app asks first. No key files.".into(),
+                    };
+                    label(ui, "Use vault keys with ssh", Some(&hint));
+                }, |ui| {
+                    ui.switch("", &mut s.ssh_agent);
+                });
+                let terminals = Terminal::installed();
+                if terminals.len() > 1 {
+                    kit::kv_row(ui, "terminal", |ui| {
+                        let mut opts = vec![(TerminalPref::Auto, "Automatic")];
+                        for t in &terminals {
+                            opts.push(match t {
+                                Terminal::Ghostty => (TerminalPref::Ghostty, "Ghostty"),
+                                Terminal::ITerm => (TerminalPref::ITerm, "iTerm"),
+                                _ => (TerminalPref::Apple, "Terminal"),
+                            });
+                        }
+                        kit::segmented(ui, &mut s.terminal, &opts);
+                        if s.terminal == TerminalPref::Auto {
+                            let muted = ui.color(Token::TextMuted);
+                            kit::small(ui, format!("Opens {}", terminals[0].name()), 12.5, muted);
+                        }
+                    }, |_| {});
+                }
+
+                if crate::desktop::STAYS {
+                    section(ui, "everywhere");
+                    kit::kv_row(ui, "quick access", |ui| {
+                        kit::segmented(ui, &mut s.quick_key, &[(QuickKey::ShiftCmdSpace, "⇧⌘ Space"), (QuickKey::OptSpace, "⌥ Space"), (QuickKey::Off, "Off")]);
+                        let (c, text) = match &quick_error {
+                            Some(e) => (ui.color(Token::Danger), e.as_str()),
+                            None => (ui.color(Token::TextMuted), "Find a login or connect to a server from any app."),
+                        };
+                        kit::small(ui, text, 12.5, c);
+                    }, |_| {});
+                    kit::kv_row(ui, "at login", |ui| {
+                        label(ui, "Open Wardlight when you log in", Some("It waits in the menu bar, locked, so ssh can always ask for a key."));
+                    }, |ui| {
+                        let mut on = at_login;
+                        if !demo && ui.switch("", &mut on).changed() {
+                            set_login = Some(on);
+                        }
+                    });
+                }
+
                 section(ui, "backups");
                 kit::kv_row(ui, "schedule", |ui| {
                     let mut mode: u8 = if !s.backup.enabled { 0 } else if s.backup.every_hours >= 168 { 2 } else { 1 };
-                    if kit::segmented(ui, &mut mode, &[(0, "off"), (1, "daily"), (2, "weekly")]) {
+                    if kit::segmented(ui, &mut mode, &[(0, "Off"), (1, "Daily"), (2, "Weekly")]) {
                         s.backup.enabled = mode > 0;
                         s.backup.every_hours = if mode == 2 { 168 } else { 24 };
                     }
                 }, |_| {});
-                kit::kv_row(ui, "folder", |ui| kit::mono_wrap(ui, tilde(&backup_dir), 13.0, fg), |ui| {
+                kit::kv_row(ui, "folder", |ui| kit::code_wrap(ui, tilde(&backup_dir), 13.0, fg), |ui| {
                     if kit::key_chip(ui, "", "choose…", false) {
                         choose_dir = true;
                     }
@@ -234,9 +293,9 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                 section(ui, "updates");
                 kit::kv_row(ui, "version", |ui| {
                     ui.row().gap(10).align(Align::Center).show(|ui| {
-                        kit::mono(ui, format!("Wardlight {CURRENT}"), 13.0, fg);
+                        kit::small(ui, format!("Wardlight {CURRENT}"), 13.0, fg);
                         if !update_line.is_empty() {
-                            kit::mono(ui, update_line.clone(), 11.5, if update_available { kit::core(ui) } else { muted });
+                            kit::small(ui, update_line.clone(), 11.5, if update_available { kit::core(ui) } else { muted });
                         }
                     });
                 }, |ui| {
@@ -258,6 +317,19 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     });
     if app.settings != before {
         app.save_settings();
+        // Touch ID on or off changes where the key is kept.
+        if app.settings.biometric != before.biometric
+            && let Err(e) = app.remember_key()
+        {
+            app.settings.biometric = before.biometric;
+            app.save_settings();
+            ui.toast(Toast::new("Couldn't change how the key is saved").description(e).danger());
+        }
+    }
+    if let Some(on) = set_login
+        && let Err(e) = crate::desktop::set_login_item(on)
+    {
+        ui.toast(Toast::new("Couldn't change that").description(e).danger());
     }
     if let Some(on) = remember {
         set_remember(ui, app, on);
@@ -285,18 +357,15 @@ pub fn view(ui: &mut Ui, app: &mut App) {
 }
 
 fn set_remember(ui: &mut Ui, app: &mut App, on: bool) {
-    let path = app.file.path().to_path_buf();
     if on {
-        let Some(raw) = app.open().map(|o| o.session.key().to_raw()) else { return };
-        match keychain::store(&path, &raw) {
-            Ok(()) => app.settings.remember_device = true,
-            Err(e) => {
-                ui.toast(Toast::new("Couldn't save the key").description(e).danger());
-                return;
-            }
+        app.settings.remember_device = true;
+        if let Err(e) = app.remember_key() {
+            app.settings.remember_device = false;
+            ui.toast(Toast::new("Couldn't save the key").description(e).danger());
+            return;
         }
     } else {
-        keychain::forget(&path);
+        app.forget_key();
         app.settings.remember_device = false;
         app.settings.biometric = false;
     }
@@ -341,7 +410,7 @@ fn change_dialog(ui: &mut Ui, app: &mut App) {
                         let now = ui.time();
                         kit::tick_ring(ui, 24.0, ((now * 24.0) % 30.0) as f32, core, None, 0.0);
                         let c = ui.color(Token::TextSecondary);
-                        kit::mono(ui, "re-encrypting", 12.0, c);
+                        kit::small(ui, "re-encrypting", 12.0, c);
                         ui.request_repaint_after(1.0 / 30.0);
                     }
                     ui.spacer();
@@ -382,16 +451,13 @@ fn change_dialog(ui: &mut Ui, app: &mut App) {
 }
 
 fn poll_change(ui: &mut Ui, app: &mut App) {
-    let remember = app.settings.remember_device && !app.demo;
-    let path = app.file.path().to_path_buf();
+    let mut changed = false;
     let Some(o) = app.open_mut() else { return };
     let Some(f) = o.prefs.change.as_mut() else { return };
     let Some(rx) = &f.job else { return };
     match rx.try_recv() {
         Ok(Ok(session)) => {
-            if remember {
-                let _ = keychain::store(&path, &session.key().to_raw());
-            }
+            changed = true;
             o.session = session;
             o.prefs.change = None;
             o.saved_at = wardlight_vault::time::now_ms();
@@ -408,5 +474,8 @@ fn poll_change(ui: &mut Ui, app: &mut App) {
         }
         Err(mpsc::TryRecvError::Empty) => ui.request_repaint_after(0.1),
         Err(mpsc::TryRecvError::Disconnected) => f.job = None,
+    }
+    if changed {
+        let _ = app.remember_key();
     }
 }

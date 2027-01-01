@@ -1,25 +1,24 @@
-//! SSH Hosts: list, detail, edit; copy the ssh command, open it in a
-//! terminal; import from ~/.ssh/config and write Wardlight's managed block
-//! back after a diff preview.
+//! Servers: the editor, the dialogs and every action. What they look like is
+//! in servers.rs.
 
 use lumen_gpui::lumen_core::input::CursorIcon;
 use lumen_gpui::lumen_core::layout::{Dir, Size, Style};
 use lumen_gpui::lumen_core::ui::Sense;
 use lumen_gpui::lumen_core::widgets::Toast;
-use lumen_gpui::lumen_core::{Align, Justify, Key, Rect, Sides, TextRole, Token, Ui, vec2};
+use lumen_gpui::lumen_core::{Align, Key, Rect, Sides, TextRole, Token, Ui, vec2};
 use std::path::Path;
 
 use uuid::Uuid;
-use wardlight_ssh::config::{self, Pending};
+use wardlight_ssh::config::{self, Identity, Pending};
 use wardlight_ssh::diff::{self, Op};
 use wardlight_ssh::launch;
-use wardlight_vault::{SshHost, Vault};
+use wardlight_vault::{AgentRule, SshHost, Tunnel};
 
 use super::keys::{expand_home, key_file, tilde};
-use super::{Fit, kit};
-use crate::state::{App, ConfigCache, HostDraft, HostImport, Open, Section, WriteForm};
+use super::{Fit, kit, servers};
+use crate::state::{App, ConfigCache, HostDraft, HostImport, Open, Section, TunnelDraft, WriteForm};
 
-enum Act {
+pub(super) enum Act {
     Select(Uuid),
     Back,
     New,
@@ -36,8 +35,22 @@ enum Act {
     Write,
     ConfirmWrite,
     GoKey(Uuid),
-    Tag(String),
     ClearFilter,
+    ShowMap(bool),
+    Recheck,
+    /// Switch a tunnel on or off.
+    Tunnel(Uuid, bool),
+    NewTunnel,
+    SaveTunnel,
+    RemoveTunnel(Uuid),
+    NewCommand,
+    SaveCommand,
+    RemoveCommand(usize),
+    RunCommand(usize),
+    CopySudo,
+    CopyText(String),
+    /// Connect without touching the SSH config.
+    ConnectOnce,
 }
 
 /// A path in the SSH folder as `~/.ssh/...` (the demo's scratch folder
@@ -54,16 +67,46 @@ fn config_path(o: &Open) -> std::path::PathBuf {
     o.ssh_dir.join("config")
 }
 
-/// IdentityFile for a host's linked vault key, if that key's file exists
-/// (Wardlight writes key files only when you export them).
-fn identity_for(ssh_dir: &Path, v: &Vault, h: &SshHost) -> Option<String> {
-    let k = h.key_id.and_then(|id| v.ssh_key(id))?;
-    let shown = key_file(ssh_dir, &k.name);
-    expand_home(&shown).exists().then_some(shown)
+/// How `ssh` uses a host's linked vault key: through our agent, or from the
+/// key's file when the agent isn't running and you exported it.
+fn identity_for(o: &Open, h: &SshHost) -> Option<Identity> {
+    let k = h.key_id.and_then(|id| o.vault.ssh_key(id))?;
+    if let Some(socket) = &o.agent_socket
+        && k.agent != AgentRule::Off
+    {
+        let public = crate::agent::public_file(&o.ssh_dir, &o.vault, k.id)?;
+        return Some(Identity::Agent { socket: tilde(socket), public: tilde(&public) });
+    }
+    let shown = key_file(&o.ssh_dir, &k.name);
+    expand_home(&shown).exists().then_some(Identity::File(shown))
 }
 
 fn block(o: &Open) -> String {
-    config::render_block(&o.vault.ssh_hosts, |h| identity_for(&o.ssh_dir, &o.vault, h))
+    config::render_block(&o.vault.ssh_hosts, |h| identity_for(o, h))
+}
+
+/// Has the person let Wardlight write its block to the SSH config?
+fn is_set_up(o: &Open) -> bool {
+    o.hosts.config.as_ref().and_then(|c| c.text.as_ref().ok()).is_some_and(|t| config::has_block(t))
+}
+
+/// Keeps Wardlight's block in the SSH config in step with the vault, once
+/// it's there. Only lines between its markers change.
+pub fn keep_config(o: &mut Open) {
+    refresh(o, 0.0, true);
+    if !is_set_up(o) {
+        return;
+    }
+    let _ = crate::agent::write_public_files(&o.ssh_dir, &o.vault);
+    if o.hosts.pending.total() == 0 {
+        return;
+    }
+    let Some(ConfigCache { path, text: Ok(old), .. }) = &o.hosts.config else { return };
+    // A broken block stays as it is; the write dialog explains it.
+    if let Ok(new) = config::apply_block(old, &block(o)) {
+        let _ = config::write(path, &new, false);
+    }
+    refresh(o, 0.0, true);
 }
 
 /// Re-reads ~/.ssh/config at most every 2 s, and recomputes what's pending.
@@ -94,11 +137,11 @@ fn visible(o: &Open) -> Vec<usize> {
                     || h.tags.iter().any(|t| t.contains(&q)))
         })
         .collect();
-    idx.sort_by_key(|&i| o.vault.ssh_hosts[i].alias.to_lowercase());
+    servers::sort(&o.vault, &mut idx);
     idx
 }
 
-fn target(h: &SshHost) -> String {
+pub(super) fn target(h: &SshHost) -> String {
     let host = if h.hostname.is_empty() { &h.alias } else { &h.hostname };
     let mut s = if h.user.is_empty() { host.clone() } else { format!("{}@{host}", h.user) };
     if h.port != 22 && h.port != 0 {
@@ -114,7 +157,11 @@ fn command(o: &Open, h: &SshHost) -> Vec<String> {
         config::parse(t).iter().any(|s| s.managed && s.patterns.contains(&h.alias))
     });
     let current = !o.hosts.pending.added.contains(&h.alias) && !o.hosts.pending.changed.contains(&h.alias);
-    launch::ssh_args(h, identity_for(&o.ssh_dir, &o.vault, h).as_deref(), in_config && current)
+    launch::ssh_args(h, identity_for(o, h).as_ref(), in_config && current)
+}
+
+pub(super) fn command_line(o: &Open, h: &SshHost) -> String {
+    launch::command_line(&command(o, h))
 }
 
 pub fn new_host(app: &mut App) {
@@ -126,6 +173,7 @@ pub fn new_host(app: &mut App) {
         }
         o.hosts.selected = Some(h.id);
         o.hosts.detail = true;
+        o.hosts.map = false;
         o.hosts.draft = Some(draft_of(&h, true));
     }
 }
@@ -173,290 +221,18 @@ pub fn start_import(app: &mut App, ui: &mut Ui) {
     o.hosts.import = Some(HostImport { found, path });
 }
 
-fn list(ui: &mut Ui, o: &mut Open, fit: Fit, idx: &[usize], acts: &mut Vec<Act>, hints: bool) {
-    let col = ui.column().fill_height().pad(Sides { left: 6.0, right: 8.0, top: 10.0, bottom: 6.0 }).gap(8);
-    let col = match fit {
-        Fit::Wide => col.width(330.0),
-        Fit::Medium => col.width(290.0),
-        Fit::Narrow => col.fill_width(),
-    };
-    let total = o.vault.ssh_hosts.len();
-    let pending = o.hosts.pending.clone();
-    let has_tag = o.hosts.tag.is_some();
-    col.show(|ui| {
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).gap(6).align(Align::Center).show(|ui| {
-            let fg = ui.color(Token::Foreground);
-            let title = o.hosts.tag.as_ref().map(|t| format!("#{t}")).unwrap_or_else(|| "SSH Hosts".into());
-            kit::text(ui, title, TextRole::Heading2, None, fg);
-            if has_tag && kit::ghost_chip(ui, "×", "all") {
-                acts.push(Act::ClearFilter);
-            }
-            ui.spacer();
-            if kit::key_chip(ui, if hints { "I" } else { "" }, "import", false) {
-                acts.push(Act::Import);
-            }
-            if kit::key_chip(ui, &kit::cmd("N"), "new", false) {
-                acts.push(Act::New);
-            }
-        });
-        let results = (!o.hosts.query.is_empty()).then_some(idx.len());
-        ui.row().fill_width().pad(Sides::xy(8.0, 0.0)).show(|ui| {
-            ui.search_field(&mut o.hosts.query)
-                .placeholder(format!("filter {total} hosts"))
-                .shortcut(kit::cmd("F"))
-                .results(results)
-                .cmd_key('f')
-                .fill_width()
-                .id("hosts-search");
-        });
-        let now = ui.time();
-        if let Some(since) = o.lights.update(2, o.vault.ssh_hosts.is_empty(), now) {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).show(|ui| {
-                kit::lighting(ui, since, kit::WardCore::Icon("server"), "Host added");
-            });
-            return;
-        }
-        if idx.is_empty() {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(20.0, 28.0)).show(|ui| {
-                if total == 0 {
-                    kit::empty_actions(
-                        ui,
-                        132.0,
-                        kit::WardCore::Icon("server"),
-                        "No SSH hosts yet",
-                        "Add a host, or import the Host blocks already in ~/.ssh/config.",
-                        |ui| {
-                            if kit::key_chip(ui, &kit::cmd("N"), "new", true) {
-                                acts.push(Act::New);
-                            }
-                            if kit::key_chip(ui, if hints { "I" } else { "" }, "import ~/.ssh/config", false) {
-                                acts.push(Act::Import);
-                            }
-                        },
-                    );
-                } else {
-                    kit::empty_actions(
-                        ui,
-                        92.0,
-                        kit::WardCore::Icon("search"),
-                        "Nothing matches",
-                        "Search looks at aliases, hostnames, users and tags.",
-                        |ui| {
-                            if kit::key_chip(ui, "", "clear filters", false) {
-                                acts.push(Act::ClearFilter);
-                            }
-                        },
-                    );
-                }
-            });
-            return;
-        }
-        if o.hosts.scroll_to_selected {
-            o.hosts.scroll_to_selected = false;
-            if let Some(sel) = o.hosts.selected
-                && let Some(pos) = idx.iter().position(|&i| o.vault.ssh_hosts[i].id == sel)
-            {
-                kit::scroll_into_view(ui, "hosts-list", ("host", sel), pos, 54.0);
-            }
-        }
-        let (ok, core) = (ui.color(Token::Success), kit::core(ui));
-        ui.scroll("hosts-list").show(|ui| {
-            ui.column().fill_width().gap(2).show(|ui| {
-                for (n, &i) in idx.iter().enumerate() {
-                    let h = &o.vault.ssh_hosts[i];
-                    let appear = kit::appear(ui, o.hosts.shown_at, n);
-                    let flag = if pending.added.contains(&h.alias) {
-                        Some(("+ new", ok))
-                    } else if pending.changed.contains(&h.alias) {
-                        Some(("~ edited", core))
-                    } else {
-                        None
-                    };
-                    let title = if h.alias.is_empty() { "untitled" } else { h.alias.as_str() };
-                    if kit::item_row(ui, ("host", h.id), kit::Glyph::Icon("server"), title, &target(h), flag, o.hosts.selected == Some(h.id), appear) {
-                        acts.push(Act::Select(h.id));
-                    }
-                }
-            });
-        });
-        let c = ui.color(Token::TextMuted);
-        let n = pending.total();
-        ui.row().pad(Sides::xy(8.0, 4.0)).align(Align::Center).show(|ui| {
-            if n > 0 {
-                let id = ui.make_id("hosts-pending-bar");
-                let ix = ui.interact(id, Sense::CLICK, false);
-                let core = kit::core(ui);
-                let fill = core.with_alpha(if ix.hovered { 0.16 } else { 0.08 });
-                ui.begin(
-                    Style { dir: Dir::Row, width: Size::FILL, pad: Sides::xy(8.0, 4.0), align: Align::Center, ..Style::default() },
-                    Some(id),
-                    Sense::CLICK,
-                    CursorIcon::Pointer,
-                    false,
-                    Some(Box::new(move |cx, r| {
-                        cx.painter.rrect(r, lumen_gpui::lumen_core::math::Corners::all(6.0), fill, 0.0, lumen_gpui::lumen_core::Color::TRANSPARENT);
-                    })),
-                );
-                kit::mono(ui, format!("{} not in ssh config · W write", plural(n, "change")), 11.0, core);
-                ui.end();
-                if ix.clicked {
-                    acts.push(Act::Write);
-                }
-            } else if hints {
-                kit::mono(ui, "↑↓ move · ↵ terminal · C copy · E edit", 11.0, c);
-            }
-        });
-    });
-}
-
 fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 
-fn detail(ui: &mut Ui, o: &Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
-    let Some(h) = o.hosts.selected.and_then(|id| o.vault.ssh_host(id)) else {
-        kit::panel(ui, |ui| {
-            ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(32.0, 32.0)).show(|ui| {
-                if o.vault.ssh_hosts.is_empty() {
-                    let (fg, sec) = (ui.color(Token::Foreground), ui.color(Token::TextSecondary));
-                    ui.column().width(360.0).align(Align::Center).gap(10).show(|ui| {
-                        kit::centered(ui, "Keep ~/.ssh/config tidy", TextRole::Heading2, fg, 340.0);
-                        kit::centered(
-                            ui,
-                            "Store aliases, jump hosts and keys in the vault, then preview a diff before writing Wardlight's managed block.",
-                            TextRole::Body,
-                            sec,
-                            340.0,
-                        );
-                    });
-                } else {
-                    kit::empty(ui, 92.0, kit::WardCore::Icon("server"), "Nothing selected", "Pick a host from the list.");
-                }
-            });
-        });
-        return;
-    };
-    let narrow = fit == Fit::Narrow;
-    let kh = |s: &'static str| if hints { s } else { "" };
-    let cmd = launch::command_line(&command(o, h));
-    let key = h.key_id.and_then(|id| o.vault.ssh_key(id));
-    let key_on_disk = identity_for(&o.ssh_dir, &o.vault, h);
-    let copied = o.hosts.copied;
-    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 14.0, bottom: 28.0 };
-    kit::panel(ui, |ui| {
-        ui.scroll("host-detail").show(|ui| {
-            kit::panel_column(ui, 780.0, pad, |ui| {
-                ui.row().fill_width().gap(6).align(Align::Center).show(|ui| {
-                    if narrow && ui.button("SSH Hosts").ghost().small().icon("chevron-left").clicked() {
-                        acts.push(Act::Back);
-                    }
-                    ui.spacer();
-                    if kit::key_chip(ui, kh("E"), "edit", false) {
-                        acts.push(Act::Edit);
-                    }
-                });
-                ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 20.0 }).show(|ui| {
-                    kit::ring_glyph(ui, "", Some("server"), 62.0, 1.0);
-                    let fg = ui.color(Token::Foreground);
-                    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 }).show(|ui| kit::text(ui, h.alias.clone(), TextRole::Heading1, None, fg));
-                    let muted = ui.color(Token::TextMuted);
-                    kit::mono(ui, if cmd.len() > 64 { format!("ssh {}", h.alias) } else { cmd.clone() }, 12.0, muted);
-                });
-                let fg = ui.color(Token::Foreground);
-                let muted = ui.color(Token::TextMuted);
-                let mono_row = |ui: &mut Ui, k: &str, v: String| {
-                    kit::kv_row(ui, k, |ui| kit::mono_wrap(ui, v, 13.0, fg), |_| {});
-                };
-                mono_row(ui, "hostname", if h.hostname.is_empty() { h.alias.clone() } else { h.hostname.clone() });
-                if !h.user.is_empty() {
-                    mono_row(ui, "user", h.user.clone());
-                }
-                if h.port != 22 && h.port != 0 {
-                    mono_row(ui, "port", h.port.to_string());
-                }
-                match (key, &h.identity_file) {
-                    (Some(k), _) => {
-                        kit::kv_row(
-                            ui,
-                            "key",
-                            |ui| {
-                                ui.row().gap(10).align(Align::Center).wrap().show(|ui| {
-                                    kit::text(ui, k.name.clone(), TextRole::Body, Some(14.5), fg);
-                                    kit::mono(ui, format!("{} · {}", wardlight_ssh::keys::type_label(&k.public_key), kit::short_fp(&k.fingerprint)), 11.5, muted);
-                                });
-                                if key_on_disk.is_none() {
-                                    let core = kit::core(ui);
-                                    kit::mono_wrap(ui, "not on disk yet · export it from SSH Keys (X) so ssh can use it", 11.5, core);
-                                }
-                            },
-                            |ui| {
-                                if kit::key_chip(ui, "", "open key", false) {
-                                    acts.push(Act::GoKey(k.id));
-                                }
-                            },
-                        );
-                    }
-                    (None, Some(path)) => mono_row(ui, "identity", path.clone()),
-                    (None, None) => kit::kv_row(ui, "key", |ui| kit::mono(ui, "ssh's defaults (agent, ~/.ssh/id_*)", 12.0, muted), |_| {}),
-                }
-                if !h.jump_host.is_empty() {
-                    mono_row(ui, "jump", h.jump_host.clone());
-                }
-                if !h.options.is_empty() {
-                    let text = h.options.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join("\n");
-                    kit::kv_row(ui, "options", |ui| kit::mono_wrap(ui, text, 12.5, fg), |_| {});
-                }
-                if !h.tags.is_empty() {
-                    kit::kv_row(
-                        ui,
-                        "tags",
-                        |ui| {
-                            ui.row().gap(6).wrap().show(|ui| {
-                                for t in &h.tags {
-                                    if kit::key_chip(ui, "", &format!("#{t}"), false) {
-                                        acts.push(Act::Tag(t.clone()));
-                                    }
-                                }
-                            });
-                        },
-                        |_| {},
-                    );
-                }
-                kit::kv_row(
-                    ui,
-                    "command",
-                    |ui| kit::code_block(ui, cmd.clone()),
-                    |_| {},
-                );
-                let c_cmd = kit::is_copied(ui, copied, "cmd");
-                kit::kv_row(
-                    ui,
-                    "actions",
-                    |ui| {
-                        ui.row().gap(8).wrap().show(|ui| {
-                            if kit::key_chip(ui, kh("↵"), "open in terminal", true) {
-                                acts.push(Act::Terminal);
-                            }
-                            if kit::key_chip_copied(ui, kh("C"), "copy command", false, c_cmd) {
-                                acts.push(Act::CopyCommand);
-                            }
-                            if kit::key_chip(ui, kh("W"), "write config", false) {
-                                acts.push(Act::Write);
-                            }
-                        });
-                    },
-                    |_| {},
-                );
-            });
-        });
-    });
-}
-
 fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
     let narrow = fit == Fit::Narrow;
-    let mut keys: Vec<(Option<Uuid>, String)> = vec![(None, "none · use the identity file or ssh's defaults".into())];
-    keys.extend(o.vault.ssh_keys.iter().map(|k| (Some(k.id), format!("{} · {}", k.name, wardlight_ssh::keys::type_label(&k.public_key)))));
+    let mut keys: Vec<(Option<Uuid>, String)> = vec![(None, "None, use a key file or ssh's own keys".into())];
+    keys.extend(o.vault.ssh_keys.iter().map(|k| (Some(k.id), format!("{} ({})", k.name, wardlight_ssh::keys::type_label(&k.public_key)))));
     let aliases: Vec<String> = o.vault.ssh_hosts.iter().map(|h| h.alias.clone()).collect();
+    let mut logins: Vec<(Option<Uuid>, String)> = vec![(None, "None".into())];
+    logins.extend(o.vault.entries.iter().map(|e| (Some(e.id), if e.username.is_empty() { e.title.clone() } else { format!("{} ({})", e.title, e.username) })));
+    logins[1..].sort_by_key(|(_, l)| l.to_lowercase());
     let Some(d) = o.hosts.draft.as_mut() else { return };
     kit::panel(ui, |ui| {
         ui.scroll("host-edit").show(|ui| {
@@ -466,7 +242,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                 ui.column().fill_width().gap(14).show(|ui| {
                     ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
                         let fg = ui.color(Token::Foreground);
-                        kit::text(ui, if d.is_new { "New host" } else { "Edit host" }, TextRole::Heading2, None, fg);
+                        kit::text(ui, if d.is_new { "New server" } else { "Edit server" }, TextRole::Heading2, None, fg);
                         ui.spacer();
                         if !d.is_new && kit::key_chip(ui, "", "delete", false) {
                             acts.push(Act::AskDelete);
@@ -480,9 +256,9 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                     });
                     let r = ui
                         .text_input(&mut d.host.alias)
-                        .label("Alias")
+                        .label("Name")
                         .placeholder("prod-api")
-                        .helper("What you type after ssh. No spaces.")
+                        .helper("What you'd type after ssh. No spaces.")
                         .error(d.error.clone())
                         .mono()
                         .fill_width()
@@ -495,7 +271,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                     }
                     ui.row().fill_width().gap(12).show(|ui| {
                         ui.column().fill_width().show(|ui| {
-                            ui.text_input(&mut d.host.hostname).label("Hostname").placeholder("10.20.0.14").mono().fill_width().id("host-hostname");
+                            ui.text_input(&mut d.host.hostname).label("Address").placeholder("10.20.0.14").mono().fill_width().id("host-hostname");
                         });
                         ui.column().width(110.0).show(|ui| {
                             ui.text_input(&mut d.port).label("Port").mono().fill_width().id("host-port");
@@ -518,8 +294,10 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
                         if others.is_empty() { "Optional. Another host to hop through (ProxyJump).".to_owned() } else { format!("Optional. Another host to hop through, e.g. {}.", others.join(", ")) }
                     };
                     ui.text_input(&mut d.host.jump_host).label("Jump host").placeholder("bastion").helper(jump_help).mono().fill_width().id("host-jump");
+                    let opts: Vec<(Option<Uuid>, &str)> = logins.iter().map(|(id, l)| (*id, l.as_str())).collect();
+                    ui.select(&mut d.host.login_id, &opts).label("sudo password from the login").fill_width().show();
                     ui.text_area(&mut d.options).label("Other options").placeholder("ServerAliveInterval 30").rows(2, 8).fill_width();
-                    ui.tag_input(&mut d.host.tags).label("Tags").placeholder("add a tag").lowercase(true);
+                    ui.tag_input(&mut d.host.tags).label("Groups").placeholder("production").lowercase(true);
                 });
             });
         });
@@ -530,7 +308,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
     let mut do_delete = false;
     ui.dialog("delete-host", &mut confirm)
         .title(format!("Delete “{alias}”?"))
-        .description("It's removed from the vault. The next “write config” takes it out of ~/.ssh/config too.")
+        .description("It's removed from the vault and from Wardlight's part of your SSH config.")
         .width(420.0)
         .show(|ui| {
             ui.row().fill_width().gap(8).show(|ui| {
@@ -550,7 +328,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
     let mut do_discard = false;
     ui.dialog("discard-host", &mut discard)
         .title("Discard unsaved changes?")
-        .description("Your edits to this SSH host haven't been saved yet.")
+        .description("Your changes to this server haven't been saved.")
         .width(400.0)
         .show(|ui| {
             ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
@@ -596,12 +374,16 @@ fn import_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
                                 let fg = ui.color(Token::Foreground);
                                 let muted = ui.color(Token::TextMuted);
                                 ui.column().fill_width().show(|ui| {
-                                    kit::mono(ui, h.alias.clone(), 13.0, fg);
-                                    kit::mono(ui, target(h), 11.5, muted);
+                                    kit::text(ui, h.alias.clone(), TextRole::BodyStrong, Some(14.0), fg);
+                                    kit::code(ui, target(h), 12.0, muted);
                                 });
                                 if *exists {
                                     let core = kit::core(ui);
-                                    kit::mono(ui, "already in vault", 10.5, core);
+                                    {
+                                        let _ = core;
+                                        let c = kit::lit_text(ui);
+                                        kit::small(ui, "Already here", 12.5, c)
+                                    };
                                 }
                             });
                         }
@@ -683,45 +465,28 @@ fn diff_view(ui: &mut Ui, lines: &[diff::Line]) {
     ui.end();
 }
 
+/// Lets any terminal use the servers: the first time, and for a look later.
 fn write_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
     let ssh_dir = o.ssh_dir.clone();
     let scratch = config::home().map(|h| h.join(".ssh")).as_deref() != Some(ssh_dir.as_path());
+    let first = !is_set_up(o);
+    let agent = o.agent_socket.is_some();
+    let connecting = o.hosts.then_connect.and_then(|id| o.vault.ssh_host(id)).map(|h| h.alias.clone());
     let Some(f) = o.hosts.write.as_mut() else { return };
     let mut open = true;
-    let title = format!("Write to {}", shown(&ssh_dir, &f.path));
-    let desc = format!(
-        "Only the lines between the wardlight markers change. Your other {} stay as they are.",
-        plural(f.other_lines, "line")
-    ) + if scratch { " (Demo: this is a scratch copy, not your real ~/.ssh/config.)" } else { "" };
+    let title = if first { "Use your servers from any terminal".to_owned() } else { format!("Update {}", shown(&ssh_dir, &f.path)) };
+    let mut desc = format!("Wardlight adds these lines to {} and keeps them in step with the vault. Your other {} stay as they are.", shown(&ssh_dir, &f.path), plural(f.other_lines, "line"));
+    if scratch {
+        desc.push_str(" This is the demo's own copy, not your real one.");
+    }
     ui.dialog("host-write", &mut open).title(title).description(desc).width(760.0).show(|ui| {
-        ui.column().fill_width().gap(12).show(|ui| {
-            let (ok, core, bad, muted) = (ui.color(Token::Success), kit::core(ui), ui.color(Token::Danger), ui.color(Token::TextMuted));
-            let p = &f.pending;
-            ui.row().gap(16).show(|ui| {
-                if p.total() == 0 {
-                    kit::mono(ui, "no changes · the file already matches the vault", 11.5, muted);
-                }
-                if !p.added.is_empty() {
-                    kit::mono(ui, format!("+{}", plural(p.added.len(), "host")), 11.5, ok);
-                }
-                if !p.changed.is_empty() {
-                    kit::mono(ui, format!("~{} changed", p.changed.len()), 11.5, core);
-                }
-                if !p.removed.is_empty() {
-                    kit::mono(ui, format!("−{} removed", p.removed.len()), 11.5, bad);
-                }
-            });
+        ui.column().fill_width().gap(14).show(|ui| {
             ui.scroll("host-write-diff").height((f.lines.len() as f32 * 19.0 + 14.0).min(360.0)).show(|ui| diff_view(ui, &f.lines));
-            if !f.missing_keys.is_empty() {
+            if !f.missing_keys.is_empty() && !agent {
                 kit::note(
                     ui,
                     "triangle-alert",
-                    format!(
-                        "{} not on disk, so the block has no IdentityFile for {}. Export from SSH Keys first if ssh should use {}.",
-                        f.missing_keys.join(", "),
-                        if f.missing_keys.len() == 1 { "its hosts" } else { "their hosts" },
-                        if f.missing_keys.len() == 1 { "it" } else { "them" }
-                    ),
+                    format!("The SSH agent is off, so ssh can't use {}. Turn it on in Settings.", f.missing_keys.join(", ")),
                     false,
                 );
             }
@@ -731,38 +496,149 @@ fn write_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
             ui.row().fill_width().gap(8).align(Align::Center).show(|ui| {
                 ui.checkbox(format!("Keep a copy at {}.wardlight.bak", shown(&ssh_dir, &f.path)), &mut f.backup);
                 ui.spacer();
-                if kit::key_chip(ui, "esc", "cancel", false) {
-                    ui.close_layer();
+                match &connecting {
+                    Some(_) => {
+                        if kit::key_chip(ui, "", "just this once", false) {
+                            acts.push(Act::ConnectOnce);
+                        }
+                    }
+                    None => {
+                        if kit::key_chip(ui, "esc", "cancel", false) {
+                            ui.close_layer();
+                        }
+                    }
                 }
-                if f.pending.total() > 0 && f.error.is_none() && kit::key_chip(ui, "↵", "write changes", true) {
+                let yes = connecting.as_ref().map_or_else(|| if first { "set up".to_owned() } else { "update".into() }, |a| format!("set up and connect to {a}"));
+                if f.pending.total() > 0 && f.error.is_none() && kit::key_chip(ui, "↵", &yes, true) {
                     acts.push(Act::ConfirmWrite);
                 }
             });
         });
     });
-    if open && ui.key_pressed(Key::Enter) && f.pending.total() > 0 {
+    if open && ui.key_pressed(Key::Enter) && f.pending.total() > 0 && f.error.is_none() {
         acts.push(Act::ConfirmWrite);
     }
     if !open {
         o.hosts.write = None;
+        o.hosts.then_connect = None;
     }
+}
+
+fn tunnel_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
+    let server = o.hosts.selected.and_then(|id| o.vault.ssh_host(id)).map(|h| h.alias.clone()).unwrap_or_default();
+    let Some(d) = o.hosts.tunnel.as_mut() else { return };
+    let mut open = true;
+    ui.dialog("tunnel", &mut open)
+        .title("New tunnel")
+        .description(format!("A port on this computer that leads to one {server} can reach."))
+        .width(460.0)
+        .show(|ui| {
+            ui.column().fill_width().gap(14).show(|ui| {
+                let r = ui.text_input(&mut d.name).label("Name").placeholder("Postgres").error(d.error.clone()).fill_width().id("tunnel-name").show();
+                if d.focus > 0 {
+                    ui.request_focus(r.id);
+                    d.focus -= 1;
+                    ui.request_repaint_after(0.0);
+                }
+                ui.text_input(&mut d.remote).label("On the server").placeholder("5432").helper("A port, or address:port for another machine it can reach.").mono().fill_width().id("tunnel-remote");
+                let same = d.remote.trim().rsplit(':').next().unwrap_or("").to_owned();
+                ui.text_input(&mut d.local).label("On this computer").placeholder(if same.is_empty() { "5432".to_owned() } else { same }).helper("Leave empty for the same port.").mono().fill_width().id("tunnel-local");
+                ui.row().fill_width().gap(8).show(|ui| {
+                    ui.spacer();
+                    if kit::key_chip(ui, "esc", "cancel", false) {
+                        ui.close_layer();
+                    }
+                    if kit::key_chip(ui, "↵", "add tunnel", true) {
+                        acts.push(Act::SaveTunnel);
+                    }
+                });
+            });
+        });
+    if open && ui.key_pressed(Key::Enter) {
+        acts.push(Act::SaveTunnel);
+    }
+    if !open {
+        o.hosts.tunnel = None;
+    }
+}
+
+fn command_dialog(ui: &mut Ui, o: &mut Open, acts: &mut Vec<Act>) {
+    let Some((text, focus)) = o.hosts.command.as_mut() else { return };
+    let mut open = true;
+    ui.dialog("command", &mut open).title("New saved command").description("Runs on the server, in your terminal.").width(520.0).show(|ui| {
+        ui.column().fill_width().gap(14).show(|ui| {
+            let r = ui.text_input(text).label("Command").placeholder("docker compose ps").mono().fill_width().id("command-text").show();
+            if *focus > 0 {
+                ui.request_focus(r.id);
+                *focus -= 1;
+                ui.request_repaint_after(0.0);
+            }
+            ui.row().fill_width().gap(8).show(|ui| {
+                ui.spacer();
+                if kit::key_chip(ui, "esc", "cancel", false) {
+                    ui.close_layer();
+                }
+                if kit::key_chip(ui, "↵", "add command", true) {
+                    acts.push(Act::SaveCommand);
+                }
+            });
+        });
+    });
+    if open && ui.key_pressed(Key::Enter) {
+        acts.push(Act::SaveCommand);
+    }
+    if !open {
+        o.hosts.command = None;
+    }
+}
+
+/// `5432`, `10.0.0.7:5432` or `[::1]:5432` → host and port.
+fn parse_remote(s: &str) -> Option<(String, u16)> {
+    let s = s.trim();
+    let (host, port) = match s.rsplit_once(':') {
+        Some((h, p)) => (h.trim_matches(['[', ']']), p),
+        None => ("localhost", s),
+    };
+    let port: u16 = port.parse().ok().filter(|p| *p > 0)?;
+    (!host.is_empty() && !host.contains(char::is_whitespace)).then(|| (host.to_owned(), port))
 }
 
 pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     let hints = app.settings.key_hints;
+    let translucent = app.applied_translucent;
     let mut acts = Vec::new();
     if let Some(id) = app.terminal_request.take() {
         acts.push(Act::Select(id));
         acts.push(Act::Terminal);
     }
     let now = ui.time();
+    let terminal = app.settings.terminal.terminal().resolve();
+    // What's happening with each server right now.
+    let mut nows = servers::Nows::new();
+    let mut open_tunnels: Vec<(Uuid, String, u16)> = Vec::new();
+    if let Some(o) = app.open() {
+        for h in &o.vault.ssh_hosts {
+            let up: Vec<_> = h.tunnels.iter().filter(|t| app.tunnels.is_open(t.id)).collect();
+            open_tunnels.extend(up.iter().map(|t| (t.id, t.name.clone(), t.local_port)));
+            nows.insert(h.id, servers::Now { status: app.live.status(h), tunnels: up.len(), checking: app.live.is_checking(h.id) });
+        }
+    }
     {
         let Some(o) = app.open_mut() else { return };
         if o.hosts.shown_at == 0.0 {
             o.hosts.shown_at = now;
         }
         refresh(o, now, false);
-        ui.request_repaint_after(2.0);
+        if let Some(rx) = &o.hosts.launching {
+            match rx.try_recv() {
+                Ok(Ok(())) | Err(std::sync::mpsc::TryRecvError::Disconnected) => o.hosts.launching = None,
+                Ok(Err(e)) => {
+                    o.hosts.launching = None;
+                    ui.toast(Toast::new(format!("Couldn't open {}", terminal.name())).description(e).danger());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.request_repaint_after(0.1),
+            }
+        }
         if std::mem::take(&mut o.hosts.auto_write) {
             acts.push(Act::Write);
         }
@@ -771,41 +647,52 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
             o.hosts.selected = idx.first().map(|&i| o.vault.ssh_hosts[i].id);
         }
         let editing = o.hosts.draft.is_some();
+        let map = o.hosts.map && !editing && fit != Fit::Narrow && !idx.is_empty();
         let show_list = fit != Fit::Narrow || !o.hosts.detail;
-        let show_detail = fit != Fit::Narrow || o.hosts.detail;
-        ui.row().fill().show(|ui| {
-            if show_list {
-                list(ui, o, fit, &idx, &mut acts, hints && fit == Fit::Wide);
-            }
-            if show_detail {
-                if editing {
-                    editor(ui, o, fit, &mut acts);
-                } else {
-                    detail(ui, o, fit, &mut acts, hints);
+        let show_page = fit != Fit::Narrow || o.hosts.detail;
+        if map {
+            let set_up = is_set_up(o);
+            servers::map(ui, o, fit, &open_tunnels, &nows, set_up, &idx, &mut acts);
+        } else {
+            let ids: Vec<Uuid> = open_tunnels.iter().map(|t| t.0).collect();
+            ui.row().fill().show(|ui| {
+                if show_list {
+                    servers::list(ui, o, &nows, fit, translucent, &idx, &mut acts);
                 }
-            }
-        });
-        let dialog = o.hosts.import.is_some() || o.hosts.write.is_some();
+                if show_page {
+                    if editing {
+                        editor(ui, o, fit, &mut acts);
+                    } else {
+                        servers::page(ui, o, &nows, &ids, terminal, fit, hints, &mut acts);
+                    }
+                }
+            });
+        }
+        let dialog = o.hosts.import.is_some() || o.hosts.write.is_some() || o.hosts.tunnel.is_some() || o.hosts.command.is_some();
         import_dialog(ui, o, &mut acts);
         write_dialog(ui, o, &mut acts);
+        tunnel_dialog(ui, o, &mut acts);
+        command_dialog(ui, o, &mut acts);
         if !editing && !dialog {
-            let pos = o.hosts.selected.and_then(|s| idx.iter().position(|&i| o.vault.ssh_hosts[i].id == s));
-            if ui.shortcut(Key::ArrowDown)
-                && let Some(&i) = idx.get(pos.map_or(0, |p| (p + 1).min(idx.len().saturating_sub(1))))
-            {
-                o.hosts.scroll_to_selected = true;
-                acts.push(Act::Select(o.vault.ssh_hosts[i].id));
+            let order: Vec<Uuid> = idx.iter().map(|&i| o.vault.ssh_hosts[i].id).collect();
+            let pos = o.hosts.selected.and_then(|s| order.iter().position(|id| *id == s));
+            let step = [(Key::ArrowDown, 1isize), (Key::ArrowUp, -1)].into_iter().find(|(k, _)| ui.shortcut(*k)).map(|(_, d)| d);
+            if let (Some(d), false) = (step, map) {
+                let next = pos.map_or(0, |p| (p as isize + d).clamp(0, order.len() as isize - 1) as usize);
+                if let Some(id) = order.get(next) {
+                    o.hosts.scroll_to_selected = true;
+                    acts.push(Act::Select(*id));
+                }
             }
-            if ui.shortcut(Key::ArrowUp)
-                && let Some(&i) = idx.get(pos.map_or(0, |p| p.saturating_sub(1)))
-            {
-                o.hosts.scroll_to_selected = true;
-                acts.push(Act::Select(o.vault.ssh_hosts[i].id));
-            }
-            if ui.shortcut(Key::Enter) {
+            if !map && ui.shortcut(Key::Enter) {
                 acts.push(Act::Terminal);
             }
-            for (key, act) in [('c', Act::CopyCommand), ('e', Act::Edit), ('w', Act::Write), ('i', Act::Import)] {
+            for (key, act) in [('e', Act::Edit), ('c', Act::CopyCommand)] {
+                if !map && ui.shortcut(Key::Char(key)) {
+                    acts.push(act);
+                }
+            }
+            for (key, act) in [('w', Act::Write), ('i', Act::Import), ('m', Act::ShowMap(!map))] {
                 if ui.shortcut(Key::Char(key)) {
                     acts.push(act);
                 }
@@ -817,6 +704,48 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     }
 }
 
+/// Opens a terminal off the UI thread: macOS may stop to ask about it.
+fn launch(app: &mut App, args: Vec<String>) {
+    let terminal = app.settings.terminal.terminal();
+    let Some(o) = app.open_mut() else { return };
+    if let Err(e) = crate::agent::write_public_files(&o.ssh_dir, &o.vault) {
+        eprintln!("wardlight: couldn't write the public keys: {e}");
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(launch::open_in_terminal(&args, terminal));
+    });
+    o.hosts.launching = Some(rx);
+}
+
+/// Connects without the servers screen (quick access). False when the SSH
+/// config has to be set up first: that dialog is waiting in the window.
+pub fn connect(app: &mut App, id: Uuid) -> bool {
+    let Some(o) = app.open_mut() else { return true };
+    refresh(o, 0.0, true);
+    let Some(h) = o.vault.ssh_host(id).cloned() else { return true };
+    if !is_set_up(o) && (h.key_id.is_some() || !h.jump_host.is_empty()) {
+        o.section = Section::SshHosts;
+        o.hosts.map = false;
+        app.terminal_request = Some(id);
+        return false;
+    }
+    let args = command(o, &h);
+    launch(app, args);
+    true
+}
+
+/// Changes the selected server and saves.
+fn change(app: &mut App, f: impl FnOnce(&mut SshHost)) {
+    let Some(o) = app.open_mut() else { return };
+    let Some(id) = o.hosts.selected else { return };
+    if let Some(h) = o.vault.ssh_hosts.iter_mut().find(|h| h.id == id) {
+        f(h);
+        h.updated_at = wardlight_vault::time::now_ms();
+    }
+    app.persist();
+}
+
 fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
     let selected: Option<SshHost> = app.open().and_then(|o| o.hosts.selected.and_then(|s| o.vault.ssh_host(s).cloned()));
     match act {
@@ -824,6 +753,20 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             if let Some(o) = app.open_mut() {
                 o.hosts.selected = Some(id);
                 o.hosts.detail = true;
+                o.hosts.map = false;
+            }
+        }
+        Act::ShowMap(on) => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.map = on;
+                o.hosts.shown_at = now;
+            }
+            app.settings.server_map = on;
+            app.save_settings();
+        }
+        Act::Recheck => {
+            if let Some(h) = selected {
+                app.live.recheck(&h);
             }
         }
         Act::Back => {
@@ -854,13 +797,6 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
                 if o.hosts.draft.take().is_some_and(|d| d.is_new) {
                     o.hosts.selected = None;
                 }
-            }
-        }
-        Act::Tag(t) => {
-            if let Some(o) = app.open_mut() {
-                o.hosts.tag = Some(t);
-                o.hosts.detail = false;
-                o.hosts.shown_at = now;
             }
         }
         Act::ClearFilter => {
@@ -950,9 +886,104 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         }
         Act::Terminal => {
             let Some(h) = selected else { return };
-            let Some(args) = app.open().map(|o| command(o, &h)) else { return };
-            if let Err(e) = launch::open_in_terminal(&args) {
-                ui.toast(Toast::new("Couldn't open a terminal").description(e).danger());
+            let Some(o) = app.open_mut() else { return };
+            // A vault key or a jump host needs the SSH config: set it up
+            // once, right where it's first useful.
+            if !is_set_up(o) && (h.key_id.is_some() || !h.jump_host.is_empty()) {
+                o.hosts.then_connect = Some(h.id);
+                apply(ui, app, Act::Write, now);
+                return;
+            }
+            let args = command(o, &h);
+            launch(app, args);
+        }
+        Act::ConnectOnce => {
+            let Some(o) = app.open_mut() else { return };
+            o.hosts.write = None;
+            o.hosts.then_connect = None;
+            let Some(h) = selected else { return };
+            let args = command(o, &h);
+            launch(app, args);
+        }
+        Act::RunCommand(i) => {
+            let Some(h) = selected else { return };
+            let (Some(o), Some(c)) = (app.open(), h.commands.get(i)) else { return };
+            let mut args = command(o, &h);
+            // A terminal for the command, so that things like `top` work.
+            args.insert(1, "-t".into());
+            args.push(c.clone());
+            launch(app, args);
+        }
+        Act::NewCommand => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.command = Some((String::new(), 2));
+            }
+        }
+        Act::SaveCommand => {
+            let Some((text, _)) = app.open_mut().and_then(|o| o.hosts.command.take()) else { return };
+            let text = text.trim().to_owned();
+            if !text.is_empty() {
+                change(app, |h| h.commands.push(text));
+            }
+        }
+        Act::RemoveCommand(i) => change(app, |h| {
+            if i < h.commands.len() {
+                h.commands.remove(i);
+            }
+        }),
+        Act::NewTunnel => {
+            if let Some(o) = app.open_mut() {
+                o.hosts.tunnel = Some(TunnelDraft { focus: 2, ..TunnelDraft::default() });
+            }
+        }
+        Act::SaveTunnel => {
+            let Some(o) = app.open_mut() else { return };
+            let Some(d) = o.hosts.tunnel.as_mut() else { return };
+            let name = d.name.trim().to_owned();
+            let Some((remote_host, remote_port)) = parse_remote(&d.remote) else {
+                d.error = Some("The server side must be a port, or address:port.".into());
+                return;
+            };
+            let local = d.local.trim();
+            let local_port = if local.is_empty() { Some(remote_port) } else { local.parse::<u16>().ok().filter(|p| *p > 0) };
+            let Some(local_port) = local_port else {
+                d.error = Some("The local port must be a number from 1 to 65535.".into());
+                return;
+            };
+            let name = if name.is_empty() { format!("Port {remote_port}") } else { name };
+            o.hosts.tunnel = None;
+            change(app, |h| h.tunnels.push(Tunnel { id: Uuid::new_v4(), name, local_port, remote_host, remote_port }));
+        }
+        Act::RemoveTunnel(id) => {
+            app.tunnels.close(id);
+            change(app, |h| h.tunnels.retain(|t| t.id != id));
+        }
+        Act::Tunnel(id, on) => {
+            if !on {
+                app.tunnels.close(id);
+                return;
+            }
+            let Some(o) = app.open() else { return };
+            let Some((h, t)) = o.vault.ssh_hosts.iter().find_map(|h| h.tunnels.iter().find(|t| t.id == id).map(|t| (h, t))) else { return };
+            let (args, t) = (command(o, h), t.clone());
+            let _ = crate::agent::write_public_files(&o.ssh_dir, &o.vault);
+            if let Err(e) = app.tunnels.open(id, args, &t) {
+                ui.toast(Toast::new(format!("Couldn't open {}", t.name)).description(e).danger());
+            }
+        }
+        Act::CopyText(t) => match app.copy_plain(&t) {
+            Ok(()) => ui.toast(Toast::new("Copied").description(t)),
+            Err(e) => ui.toast(Toast::new("Couldn't copy").description(e).danger()),
+        },
+        Act::CopySudo => {
+            let Some(pw) = selected.and_then(|h| h.login_id).and_then(|id| app.open()?.vault.entry(id).map(|e| e.password.clone())) else { return };
+            match app.copy(pw.expose(), "sudo password") {
+                Ok(()) => {
+                    if let Some(o) = app.open_mut() {
+                        o.hosts.copied = Some(("sudo", now));
+                    }
+                }
+                Err(e) => ui.toast(Toast::new("Couldn't copy").description(e).danger()),
             }
         }
         Act::GoKey(id) => {
@@ -966,19 +997,13 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             let Some(o) = app.open_mut() else { return };
             let Some(f) = o.hosts.import.take() else { return };
             let mut n = 0;
-            for (mut h, on, _) in f.found {
+            for (h, on, _) in f.found {
                 if !on {
                     continue;
                 }
                 n += 1;
                 match o.vault.ssh_hosts.iter_mut().find(|x| x.alias == h.alias) {
-                    Some(slot) => {
-                        h.id = slot.id;
-                        h.created_at = slot.created_at;
-                        h.key_id = slot.key_id;
-                        h.tags = slot.tags.clone();
-                        *slot = h;
-                    }
+                    Some(slot) => *slot = h.replacing(slot),
                     None => o.vault.ssh_hosts.push(h),
                 }
             }
@@ -1036,17 +1061,38 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
             match config::write(&f.path, &f.new_text, f.backup) {
                 Ok(()) => {
                     let n = f.pending.total();
+                    let _ = crate::agent::write_public_files(&o.ssh_dir, &o.vault);
                     refresh(o, now, true);
                     let mut desc = format!("{} written to {}", plural(n, "change"), shown(&o.ssh_dir, &f.path));
                     if f.backup {
                         desc.push_str(&format!("; the old file is at {}.wardlight.bak", shown(&o.ssh_dir, &f.path)));
                     }
-                    ui.toast(Toast::new("Config written").description(desc).success());
+                    if o.hosts.then_connect.take().is_some() {
+                        apply(ui, app, Act::Terminal, now);
+                    } else {
+                        ui.toast(Toast::new("Your terminals can use these servers now").description(desc).success());
+                    }
                 }
                 Err(e) => {
                     o.hosts.write = Some(WriteForm { error: Some(e.to_string()), ..f });
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_remote;
+
+    #[test]
+    fn remote_ends_of_tunnels() {
+        let p = |s| parse_remote(s).map(|(h, p)| format!("{h} {p}"));
+        assert_eq!(p(" 5432 ").as_deref(), Some("localhost 5432"));
+        assert_eq!(p("10.0.0.7:80").as_deref(), Some("10.0.0.7 80"));
+        assert_eq!(p("[::1]:80").as_deref(), Some("::1 80"));
+        for bad in ["", "db", "db:", ":80", "0", "70000", "a b:80"] {
+            assert_eq!(p(bad), None, "{bad}");
         }
     }
 }

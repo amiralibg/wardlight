@@ -22,16 +22,26 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# Without Xcode's Metal toolchain, GPUI compiles its shaders at launch instead.
+features=""
+if ! xcrun metal --version >/dev/null 2>&1; then
+    features="--features gpui/runtime_shaders"
+    echo "no Metal toolchain: shaders will compile at launch" >&2
+fi
+
 if [ "$universal" = 1 ]; then
     rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
-    cargo build --release -p wardlight --target aarch64-apple-darwin
-    cargo build --release -p wardlight --target x86_64-apple-darwin
+    # shellcheck disable=SC2086
+    cargo build --release -p wardlight $features --target aarch64-apple-darwin
+    # shellcheck disable=SC2086
+    cargo build --release -p wardlight $features --target x86_64-apple-darwin
     mkdir -p target/universal
     lipo -create -output target/universal/wardlight \
         target/aarch64-apple-darwin/release/wardlight target/x86_64-apple-darwin/release/wardlight
     bin=target/universal/wardlight
 else
-    cargo build --release -p wardlight
+    # shellcheck disable=SC2086
+    cargo build --release -p wardlight $features
     bin=target/release/wardlight
 fi
 
@@ -58,6 +68,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>Wardlight opens your servers in your terminal app.</string>
     <key>NSHumanReadableCopyright</key><string>MIT OR Apache-2.0</string>
 </dict>
 </plist>

@@ -51,9 +51,40 @@ pub enum LookPref {
     Gnome,
 }
 
+/// Which terminal "Connect" opens (macOS; elsewhere it's always automatic).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerminalPref {
+    #[default]
+    Auto,
+    Ghostty,
+    ITerm,
+    Apple,
+}
+
+impl TerminalPref {
+    pub fn terminal(self) -> wardlight_ssh::launch::Terminal {
+        use wardlight_ssh::launch::Terminal;
+        match self {
+            TerminalPref::Auto => Terminal::Auto,
+            TerminalPref::Ghostty => Terminal::Ghostty,
+            TerminalPref::ITerm => Terminal::ITerm,
+            TerminalPref::Apple => Terminal::Apple,
+        }
+    }
+}
+
+/// The shortcut that opens quick access over any app (macOS).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuickKey {
+    #[default]
+    ShiftCmdSpace,
+    OptSpace,
+    Off,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AccentPref {
-    /// Periwinkle on dark, navy on light (the shield's colors).
+    /// The light in the keyhole.
     #[default]
     Ward,
     Blue,
@@ -108,6 +139,12 @@ pub struct Settings {
     pub remember_device: bool,
     /// Touch ID / Windows Hello / fprintd before the keychain key is used.
     pub biometric: bool,
+    /// Serve the vault's SSH keys to `ssh` through an agent.
+    pub ssh_agent: bool,
+    pub terminal: TerminalPref,
+    pub quick_key: QuickKey,
+    /// Servers opens on the map rather than the list.
+    pub server_map: bool,
     pub backup: BackupSchedule,
     /// Ask GitHub for new releases (shortly after launch, then every 6 h).
     pub check_updates: bool,
@@ -128,6 +165,10 @@ impl Default for Settings {
             key_hints: true,
             remember_device: false,
             biometric: false,
+            ssh_agent: true,
+            terminal: TerminalPref::Auto,
+            quick_key: QuickKey::ShiftCmdSpace,
+            server_map: true,
             backup: BackupSchedule::default(),
             check_updates: true,
             window: None,
