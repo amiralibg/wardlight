@@ -234,9 +234,19 @@ fn app_running() -> bool {
     let Ok(out) = out else { return false };
     let text = String::from_utf8_lossy(&out.stdout);
     #[cfg(unix)]
-    return text.lines().filter_map(|l| l.trim().parse::<u32>().ok()).any(|pid| pid != me);
+    return text.lines().filter_map(|l| l.trim().parse::<u32>().ok()).any(|pid| pid != me && !is_browser_helper(pid));
     #[cfg(windows)]
     return text.lines().filter_map(|l| l.split(',').nth(1)).filter_map(|p| p.trim_matches('"').parse::<u32>().ok()).any(|pid| pid != me);
+}
+
+/// Browsers keep a `wardlight` running to talk to the app. It holds nothing.
+#[cfg(unix)]
+fn is_browser_helper(pid: u32) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "args=", "-p", &pid.to_string()]).output();
+    out.is_ok_and(|o| {
+        let line = String::from_utf8_lossy(&o.stdout).into_owned();
+        line.contains(wardlight_browser::setup::CHROMIUM_ID) || line.contains(wardlight_browser::setup::GECKO_ID)
+    })
 }
 
 #[cfg(test)]

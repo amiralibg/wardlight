@@ -232,7 +232,7 @@ fn timeline(ui: &mut Ui, e: &Entry) {
     );
 }
 
-fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool) {
+fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool, app_fills: bool) {
     let Some(e) = o.pw.selected.and_then(|id| o.vault.entry(id)).cloned() else {
         kit::panel(ui, |ui| {
             ui.column().fill().justify(Justify::Center).align(Align::Center).pad(Sides::xy(32.0, 32.0)).show(|ui| {
@@ -266,6 +266,7 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
             .map(|other| if other.title.is_empty() { "Untitled".to_owned() } else { other.title.clone() })
             .collect()
     };
+    let app_fills = app_fills && !e.url.is_empty();
     let (reveal, history_open, copied) = (o.pw.reveal, o.pw.history_open, o.pw.copied);
     let narrow = fit == Fit::Narrow;
     let k = |s: &'static str| if hints { s } else { "" };
@@ -324,6 +325,8 @@ fn detail(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>, hints: bool)
                 }
                 let go = if e.password.is_empty() {
                     "Open site"
+                } else if app_fills {
+                    "Open and fill"
                 } else if w < 760.0 {
                     "Open"
                 } else {
@@ -603,6 +606,7 @@ fn editor(ui: &mut Ui, o: &mut Open, fit: Fit, acts: &mut Vec<Act>) {
 
 pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
     let hints = app.settings.key_hints;
+    let fills = app.opens_and_fills;
     let translucent = app.applied_translucent;
     let mut acts = Vec::new();
     let now = ui.time();
@@ -623,7 +627,7 @@ pub fn view(ui: &mut Ui, app: &mut App, fit: Fit) {
                 list(ui, o, fit, translucent, &idx, &mut acts);
             }
             if show_detail {
-                if editing { editor(ui, o, fit, &mut acts) } else { detail(ui, o, fit, &mut acts, hints) }
+                if editing { editor(ui, o, fit, &mut acts) } else { detail(ui, o, fit, &mut acts, hints, fills) }
             }
         });
         // Keyboard: only when no text field has focus (ui.shortcut checks that).
@@ -734,7 +738,11 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act, now: f64) {
         }
         Act::Go => {
             let Some(e) = selected else { return };
-            copy(ui, app, e.password.expose().to_owned(), "password", "pass");
+            if app.opens_and_fills && !e.url.is_empty() {
+                app.browsers.expect(e.id);
+            } else {
+                copy(ui, app, e.password.expose().to_owned(), "password", "pass");
+            }
             if !e.url.is_empty() {
                 apply(ui, app, Act::OpenUrl, now);
             }

@@ -15,6 +15,11 @@ pub struct Paths {
     /// The SSH directory: `~/.ssh`, or a scratch folder for `--demo` so the
     /// demo never touches your real config or keys.
     pub ssh: PathBuf,
+    /// Where browsers' helpers reach the app.
+    pub browsers: PathBuf,
+    /// The home folder browsers keep their files in; a pretend one for
+    /// `--demo`.
+    pub home: PathBuf,
 }
 
 impl Paths {
@@ -24,12 +29,12 @@ impl Paths {
         let config = dirs.as_ref().map(|d| d.config_dir().to_path_buf()).unwrap_or_else(|| data.clone());
         let docs = directories::UserDirs::new().and_then(|u| u.document_dir().map(Path::to_path_buf)).unwrap_or_else(|| data.clone());
         let ssh = wardlight_ssh::config::home().map(|h| h.join(".ssh")).unwrap_or_else(|| data.join("ssh"));
-        Self { vault: data.join("vault.ward"), settings: config.join("settings.json"), backups: docs.join("Wardlight Backups"), ssh }
+        Self { vault: data.join("vault.ward"), settings: config.join("settings.json"), backups: docs.join("Wardlight Backups"), ssh, browsers: data.join("browser.sock"), home: wardlight_ssh::config::home().unwrap_or(data) }
     }
 
     /// Everything inside `dir` (used by `--demo` and tests).
     pub fn in_dir(dir: &Path) -> Self {
-        Self { vault: dir.join("vault.ward"), settings: dir.join("settings.json"), backups: dir.join("backups"), ssh: dir.join("ssh") }
+        Self { vault: dir.join("vault.ward"), settings: dir.join("settings.json"), backups: dir.join("backups"), ssh: dir.join("ssh"), browsers: dir.join("browser.sock"), home: dir.join("home") }
     }
 }
 

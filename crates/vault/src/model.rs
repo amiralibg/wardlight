@@ -21,12 +21,25 @@ pub struct Vault {
     /// Folders the user created, including empty ones. Entries may also name
     /// folders not listed here (from imports); [`Vault::all_folders`] merges both.
     pub folders: Vec<String>,
+    /// Browsers that may fill logins. They belong to this computer, so a
+    /// merge leaves them alone.
+    pub browsers: Vec<AllowedBrowser>,
 }
 
 impl Default for Vault {
     fn default() -> Self {
-        Self { schema: SCHEMA, entries: Vec::new(), ssh_keys: Vec::new(), ssh_hosts: Vec::new(), folders: Vec::new() }
+        Self { schema: SCHEMA, entries: Vec::new(), ssh_keys: Vec::new(), ssh_hosts: Vec::new(), folders: Vec::new(), browsers: Vec::new() }
     }
+}
+
+/// A browser profile the person allowed. Kept in the vault, so nothing else
+/// on the computer can add one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowedBrowser {
+    pub name: String,
+    /// SHA-256 of the token its extension keeps, in hex.
+    pub proof: String,
+    pub added_at: Millis,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

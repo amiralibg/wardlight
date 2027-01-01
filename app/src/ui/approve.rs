@@ -10,7 +10,10 @@ use super::quick::Dress;
 use super::{kit, scene};
 use crate::agent::{Answer, Prompt};
 
-pub const SIZE: (f32, f32) = (420.0, 356.0);
+/// Shorter without the switch.
+pub fn size(p: &Prompt) -> (f32, f32) {
+    (420.0, if p.can_remember { 356.0 } else { 318.0 })
+}
 
 pub struct Approve {
     pub dress: Dress,
@@ -77,6 +80,9 @@ pub fn view(ui: &mut Ui, a: &mut Approve) {
         });
     }
     ui.end();
+    if crate::drive::quiet() {
+        return;
+    }
     // A Return meant for the terminal must not approve what just appeared.
     let opened = *a.opened.get_or_insert(ui.time());
     let settled = ui.time() - opened > 0.8;

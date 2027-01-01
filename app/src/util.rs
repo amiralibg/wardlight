@@ -18,3 +18,17 @@ pub fn open_url(url: &str) -> Result<(), String> {
     let r = Command::new("xdg-open").arg(&url).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())
 }
+
+/// Shows a file or folder in the file manager.
+pub fn show_file(path: &std::path::Path) -> Result<(), String> {
+    if crate::drive::quiet() {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    let r = Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let r = Command::new("explorer").arg("/select,").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}

@@ -41,11 +41,13 @@ pub struct Quick {
     pub answered: String,
     pub chosen: Option<(Item, Choice)>,
     pub dismissed: bool,
+    /// Says so when the site in front has no login.
+    pub nothing: Option<String>,
 }
 
 impl Quick {
-    pub fn new(dress: Dress, terminal: &'static str, rows: Vec<Row>) -> Self {
-        Self { dress, query: String::new(), rows, sel: 0, focus: 3, terminal, answered: String::new(), chosen: None, dismissed: false }
+    pub fn new(dress: Dress, terminal: &'static str, rows: Vec<Row>, nothing: Option<String>) -> Self {
+        Self { dress, query: String::new(), rows, sel: 0, focus: 3, terminal, answered: String::new(), chosen: None, dismissed: false, nothing }
     }
 
     pub fn answer(&mut self, rows: Vec<Row>) {
@@ -67,8 +69,12 @@ pub fn view(ui: &mut Ui, q: &mut Quick) {
         true,
         Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(16.0), fill, 1.0, line))),
     );
-    let chosen = palette::panel(ui, &mut q.query, &mut q.focus, &mut q.sel, &q.rows, MAX_LIST, true, q.terminal);
+    let chosen = palette::panel(ui, &mut q.query, &mut q.focus, &mut q.sel, &q.rows, MAX_LIST, Some(q.nothing.as_deref().unwrap_or("Search logins and servers")), q.terminal);
     ui.end();
+    // A test's window over somebody's work: their clicks aren't for it.
+    if crate::drive::quiet() {
+        return;
+    }
     if let Some((i, c)) = chosen
         && let Some(r) = q.rows.get(i)
     {

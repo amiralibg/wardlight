@@ -1,0 +1,27 @@
+[package]
+name = "wardlight-browser"
+description = "Wardlight in the browser: which login belongs to which site, the native messaging bridge and who may use it, and the extension."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wardlight-vault.workspace = true
+wardlight-ssh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+# The public suffix list, compiled in: `github.io` is shared, `github.com` isn't.
+psl = "2"
+url = "2"
+crc32fast = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Checks a browser's code signature before it gets anything (trust.rs).
+security-framework = "3"
+
+[dev-dependencies]
+tempfile.workspace = true

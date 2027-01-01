@@ -10,11 +10,13 @@
 mod agent;
 mod backdrop;
 mod biometric;
+mod browser;
 mod cli;
 mod clip;
 mod config;
 mod demo;
 mod desktop;
+mod drive;
 mod enclave;
 mod keychain;
 mod live;
@@ -43,9 +45,12 @@ use lumen_gpui::LumenView;
 use lumen_gpui::lumen_core::Mode;
 
 use agent::{Agent, Answer, Event};
+use browser::{Act, Front};
 use config::{Paths, ThemePref, WindowGeom};
 use desktop::Call;
 use state::App;
+use wardlight_browser::server::Event as BrowserEvent;
+use wardlight_browser::setup;
 use titlebar::{BarState, Variant};
 use ui::approve::Approve;
 use ui::quick::Quick;
@@ -59,6 +64,18 @@ struct Shell {
     /// Open quick access once the vault is unlocked, and put the main window
     /// away again if it was hidden.
     quick_next: Option<bool>,
+    /// The site quick access was opened over.
+    front: Option<Front>,
+    /// Waiting for the browser to say what's in front, before the window
+    /// opens over it.
+    quick_wait: bool,
+    /// What it said, kept while the vault is unlocked.
+    quick_seen: Option<browser::Seen>,
+    /// The browser to give the screen back to once the vault is open, and
+    /// whether the main window was hidden.
+    back_to: Option<(i32, bool)>,
+    /// Demo: take any connected browser for the one in front.
+    any_front: bool,
     /// The main window is off the screen.
     hidden: bool,
     desktop: desktop::Desktop,
@@ -151,7 +168,7 @@ fn build_panel(app: App, window: &mut Window, cx: &mut GpuiApp) -> Entity<LumenV
 }
 
 impl Shell {
-    fn new(app: App, events: Option<UnboundedReceiver<Event>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(app: App, events: Option<UnboundedReceiver<Event>>, browsers: Option<UnboundedReceiver<BrowserEvent>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = app.activity.clone();
         biometric::set_parent(window);
         let last_geom = app.settings.window;
@@ -185,6 +202,15 @@ impl Shell {
                 }
             }));
         }
+        if let Some(mut events) = browsers {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Some(e) = events.next().await {
+                    if this.update_in(cx, |shell, window, cx| shell.browser_event(e, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
         // Closing the window puts it away; ssh can still ask for keys.
         if desktop::STAYS {
             let me = cx.weak_entity();
@@ -202,6 +228,7 @@ impl Shell {
                     // Closes the tunnels and removes the agent's socket.
                     app.tunnels.close_all();
                     app.agent = None;
+                    app.browsers = Default::default();
                 })
             });
             async {}
@@ -211,6 +238,11 @@ impl Shell {
             approve: None,
             quick: None,
             quick_next: None,
+            front: None,
+            quick_wait: false,
+            quick_seen: None,
+            back_to: None,
+            any_front: false,
             hidden: false,
             desktop,
             quick_key,
@@ -243,7 +275,22 @@ impl Shell {
                 if was_hidden {
                     shell.put_away(window);
                 }
-                shell.open_quick(window, cx);
+                let s = panel.read(cx).state();
+                let front = shell.quick_seen.take().and_then(|seen| s.browsers.front(seen, &s.open()?.vault));
+                shell.open_quick(front, window, cx);
+            }
+            if panel.read(cx).state().is_open()
+                && let Some((pid, was_hidden)) = shell.back_to.take()
+            {
+                if was_hidden {
+                    shell.put_away(window);
+                }
+                desktop::give_back(pid);
+            }
+            if !panel.read(cx).state().browser_acts.is_empty() {
+                let mut acts = Vec::new();
+                panel.update(cx, |p, cx| p.update(cx, |app| acts = std::mem::take(&mut app.browser_acts)));
+                shell.browser_acts(acts, window, cx);
             }
             // Locking takes the open request with it.
             if !panel.read(cx).state().is_open() {
@@ -272,11 +319,109 @@ impl Shell {
     }
 
     fn bring_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if drive::quiet() {
+            self.hidden = false;
+            return;
+        }
         cx.activate(true);
         desktop::show(window);
         self.hidden = false;
         self.panel.read(cx).focus_handle().focus(window);
         self.panel.update(cx, |p, cx| p.refresh(cx));
+    }
+
+    /// `--demo --drive` (drive.rs).
+    fn drive(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
+        match cmd {
+            "quick" => self.call(Call::Quick, window, cx),
+            "choose" => {
+                let Some((_, view, _)) = &self.quick else { return };
+                let n = arg.parse().unwrap_or(0);
+                view.clone().update(cx, |v, cx| {
+                    v.update(cx, |q| q.chosen = q.rows.get(n).map(|r| (r.item, ui::palette::Choice::Main)));
+                });
+            }
+            "allow" | "deny" => {
+                let Some((_, view, _)) = &self.approve else { return };
+                view.clone().update(cx, |v, cx| v.update(cx, |a| a.answer = Some(if cmd == "allow" { a.yes() } else { Answer::Deny })));
+            }
+            "set-up" | "turn-off" => {
+                let Some(b) = setup::Browser::ALL.into_iter().find(|b| b.name().eq_ignore_ascii_case(arg)) else { return };
+                self.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        let what = if cmd == "set-up" { ui::BrowserDo::SetUp } else { ui::BrowserDo::Off };
+                        if let Err(e) = ui::do_browser(app, b, what) {
+                            eprintln!("wardlight: {e}");
+                        }
+                    })
+                });
+            }
+            // "Open and fill" without opening it.
+            "expect" => self.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    if let Some(id) = app.open().and_then(|o| o.vault.entries.iter().find(|e| e.title == arg)).map(|e| e.id) {
+                        app.browsers.expect(id);
+                    }
+                })
+            }),
+            // Settings, logins: for pictures
+            "show" => self.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    let (arg, y) = arg.split_once(" at ").unwrap_or((arg, ""));
+                    app.settings_at = y.parse().ok();
+                    if let Some(o) = app.open_mut() {
+                        o.section = state::Section::ALL.into_iter().find(|s| s.slug() == arg).unwrap_or(o.section);
+                    }
+                })
+            }),
+            "lock" => self.call(Call::Lock, window, cx),
+            "unlock" => {
+                self.panel.update(cx, |p, cx| p.update(cx, |app| app.auto_unlock(demo::PASSWORD)));
+                // Unlocking finishes in a frame, and a covered window draws none.
+                let (panel, began) = (self.panel.clone(), Instant::now());
+                cx.spawn(async move |_, cx| {
+                    let mut open = false;
+                    while !open && began.elapsed() < Duration::from_secs(10) {
+                        cx.background_executor().timer(Duration::from_millis(50)).await;
+                        let _ = panel.update(cx, |p, cx| {
+                            p.update(cx, |app| {
+                                app.poll(began.elapsed().as_secs_f64());
+                                open = app.is_open();
+                            })
+                        });
+                    }
+                })
+                .detach();
+            }
+            // add <title>|<user name>|<address>
+            "add" => {
+                let mut f = arg.split('|').map(str::to_owned);
+                let mut e = wardlight_vault::Entry::new(f.next().unwrap_or_default());
+                e.username = f.next().unwrap_or_default();
+                e.url = f.next().unwrap_or_default();
+                e.password = format!("pw-{}", e.username).into();
+                self.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        if let Some(o) = app.open_mut() {
+                            o.vault.entries.push(e);
+                            app.persist();
+                        }
+                    })
+                });
+            }
+            "state" => {
+                let s = self.panel.read(cx).state();
+                let quick = self.quick.as_ref().map(|(_, v, _)| {
+                    let q = v.read(cx).state();
+                    let rows: Vec<_> = q.rows.iter().map(|r| serde_json::json!([r.group, r.title, r.sub, r.fill])).collect();
+                    serde_json::json!({ "rows": rows, "nothing": q.nothing })
+                });
+                let asks = self.approve.as_ref().map(|(_, v, _)| v.read(cx).state().prompt.title.clone());
+                println!("{}", serde_json::json!({ "open": s.is_open(), "quick": quick, "asks": asks, "waiting": s.unlock_for, "copied": s.clip.status().is_some(), "fills": s.opens_and_fills, "browsers": s.browsers.pids() }));
+            }
+            _ => eprintln!("wardlight: don't know how to {cmd}"),
+        }
     }
 
     fn call(&mut self, c: Call, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,10 +430,97 @@ impl Shell {
             Call::Lock => self.panel.update(cx, |p, cx| p.update(cx, |app| app.lock())),
             Call::Quit => cx.quit(),
             Call::Quick if self.quick.is_some() => self.close_quick(cx),
-            Call::Quick if self.panel.read(cx).state().is_open() => self.open_quick(window, cx),
-            Call::Quick => {
-                self.quick_next = Some(self.hidden);
-                self.ask_to_unlock(window, cx);
+            Call::Quick if self.quick_wait => {}
+            Call::Quick => self.quick(window, cx),
+        }
+    }
+
+    /// The shortcut: first ask the browser in front for its page, while it
+    /// still is in front. It gets a moment, and then quick access opens
+    /// without it.
+    fn quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let front = if self.any_front { Some(None) } else { desktop::front_app().map(Some) };
+        let mut asked = false;
+        if let Some(pid) = front {
+            self.panel.update(cx, |p, cx| p.update(cx, |app| asked = app.browsers.ask_front(pid)));
+        }
+        if !asked {
+            return self.quick_go(window, cx);
+        }
+        self.quick_wait = true;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                if shell.quick_wait {
+                    shell.quick_go(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn quick_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_wait = false;
+        let mut seen = None;
+        self.panel.update(cx, |p, cx| p.update(cx, |app| seen = app.browsers.take_seen()));
+        let s = self.panel.read(cx).state();
+        if let Some(o) = s.open() {
+            let front = seen.and_then(|seen| s.browsers.front(seen, &o.vault));
+            self.open_quick(front, window, cx);
+        } else {
+            self.quick_seen = seen;
+            self.quick_next = Some(self.hidden);
+            self.ask_to_unlock(window, cx);
+        }
+    }
+
+    fn browser_event(&mut self, e: BrowserEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mut acts = Vec::new();
+        self.panel.update(cx, |p, cx| {
+            p.update(cx, |app| match e {
+                BrowserEvent::Joined(l) => app.browsers.joined(l.id, l.browser, l.pid, Box::new(l.clone())),
+                BrowserEvent::Left(id) => app.browsers.left(id),
+                BrowserEvent::Said(id, said) => {
+                    let vault = match &app.phase {
+                        state::Phase::Open(o) => Some(&o.vault),
+                        _ => None,
+                    };
+                    acts = app.browsers.said(id, said, vault);
+                }
+            })
+        });
+        self.browser_acts(acts, window, cx);
+        if self.quick_wait && self.panel.read(cx).state().browsers.front_ready() {
+            self.quick_go(window, cx);
+        }
+    }
+
+    fn browser_acts(&mut self, acts: Vec<Act>, window: &mut Window, cx: &mut Context<Self>) {
+        for a in acts {
+            match a {
+                Act::Allow { link, browser } => {
+                    let up = self.approve.as_ref().and_then(|(_, v, _)| v.read(cx).state().prompt.browser);
+                    if up != Some(link) && self.asks.iter().all(|p| p.browser != Some(link)) {
+                        self.asks.push_back(agent::Prompt::for_browser(link, browser.name()));
+                        self.next_ask(cx);
+                    }
+                }
+                Act::Unlock { who, pid } => {
+                    self.back_to = Some((pid, self.hidden));
+                    self.panel.update(cx, |p, cx| p.update(cx, |app| app.unlock_for = Some(who)));
+                    self.ask_to_unlock(window, cx);
+                }
+                Act::Choose(front) => {
+                    self.close_quick(cx);
+                    self.open_quick(Some(front), window, cx);
+                }
+                // The person is at the computer, if not in our window.
+                Act::Filled => self.activity.set(Instant::now()),
+                Act::CopyInstead(id) => self.panel.update(cx, |p, cx| {
+                    p.update(cx, |app| {
+                        ui::palette::copy(app, ui::palette::Item::Entry(id), ui::palette::Choice::CopyPassword);
+                    })
+                }),
             }
         }
     }
@@ -313,7 +545,7 @@ impl Shell {
                 if s.is_open() || !s.agent.as_ref().is_some_and(Agent::is_waiting) {
                     return;
                 }
-                self.panel.update(cx, |p, cx| p.update(cx, |app| app.unlock_for = Some(who)));
+                self.panel.update(cx, |p, cx| p.update(cx, |app| app.unlock_for = Some(format!("{who} is waiting for an SSH key"))));
                 self.ask_to_unlock(window, cx);
             }
             Event::Approve(p) => {
@@ -347,13 +579,18 @@ impl Shell {
         }
         let sensor = if s.settings.biometric { biometric::kind().map(|k| k.label()) } else { None };
         let (dress, mode) = self.dress(cx);
+        let size = ui::approve::size(&prompt);
         let state = Approve { dress, remember: prompt.can_remember, prompt, sensor, wants_finger: false, checking: false, error: None, opened: None, answer: None };
-        let Some((handle, view)) = small_window(state, ui::approve::view, ui::approve::SIZE, 0.30, mode, cx) else { return };
+        let Some((handle, view)) = small_window(state, ui::approve::view, size, 0.30, mode, cx) else { return };
         let watch = cx.observe(&view, |shell, view, cx| {
             let v = view.read(cx).state();
             if let Some(a) = v.answer {
                 v.prompt.answer(a);
+                let browser = v.prompt.browser;
                 shell.close_approve(cx);
+                if let Some(link) = browser {
+                    shell.panel.update(cx, |p, cx| p.update(cx, |app| app.allow_browser(link, a != Answer::Deny)));
+                }
             } else if v.wants_finger {
                 shell.check_finger(&view, cx);
             }
@@ -370,7 +607,10 @@ impl Shell {
                 a.error = None;
                 let what = a.prompt.title.trim_end_matches('?');
                 // macOS: "Wardlight is trying to sign in to prod for Ghostty."
-                reason = format!("{}{} for {}", what[..1].to_lowercase(), &what[1..], a.prompt.app);
+                reason = match a.prompt.browser {
+                    Some(_) => format!("let {} fill your logins", a.prompt.app),
+                    None => format!("{}{} for {}", what[..1].to_lowercase(), &what[1..], a.prompt.app),
+                };
             })
         });
         let check = cx.background_executor().spawn(async move { biometric::verify(&reason) });
@@ -399,14 +639,16 @@ impl Shell {
         self.next_ask(cx);
     }
 
-    fn open_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_quick(&mut self, front: Option<Front>, window: &mut Window, cx: &mut Context<Self>) {
         self.activity.set(Instant::now());
         let app = self.panel.read(cx).state();
         let terminal = app.settings.terminal.terminal().resolve().name();
-        let rows = ui::palette::rows(app, "", true);
+        let rows = ui::palette::rows(app, "", true, front.as_ref());
+        let nothing = front.as_ref().filter(|f| f.logins.is_empty()).map(|f| format!("No login for {} yet. Search for one", f.site()));
+        self.front = front;
         let (dress, mode) = self.dress(cx);
         let size = (ui::quick::WIDTH, 58.0 + ui::quick::MAX_LIST + 44.0);
-        let Some((handle, view)) = small_window(Quick::new(dress, terminal, rows), ui::quick::view, size, 0.24, mode, cx) else { return };
+        let Some((handle, view)) = small_window(Quick::new(dress, terminal, rows, nothing), ui::quick::view, size, 0.24, mode, cx) else { return };
         let watch = cx.observe_in(&view, window, |shell, view, window, cx| {
             shell.activity.set(Instant::now());
             let q = view.read(cx).state();
@@ -416,7 +658,7 @@ impl Shell {
             } else if q.dismissed {
                 shell.close_quick(cx);
             } else if q.query != q.answered {
-                let rows = ui::palette::rows(shell.panel.read(cx).state(), &q.query, true);
+                let rows = ui::palette::rows(shell.panel.read(cx).state(), &q.query, true, shell.front.as_ref());
                 view.update(cx, |v, cx| v.update(cx, |q| q.answer(rows)));
             }
         });
@@ -426,7 +668,7 @@ impl Shell {
             .update(cx, |_, window, cx| {
                 inside.update(cx, |_, cx| {
                     cx.observe_window_activation(window, |v: &mut LumenView<Quick>, window, cx| {
-                        if !window.is_window_active() {
+                        if !window.is_window_active() && !drive::quiet() {
                             v.update(cx, |q| q.dismissed = true);
                         }
                     })
@@ -445,6 +687,26 @@ impl Shell {
 
     fn quick_choice(&mut self, item: ui::palette::Item, choice: ui::palette::Choice, window: &mut Window, cx: &mut Context<Self>) {
         use ui::palette::{Choice, Item, copy};
+        if let (Item::Entry(id), Choice::Main, Some(f)) = (item, choice, self.front.take()) {
+            let (mut acts, mut pid) = (Vec::new(), None);
+            self.panel.update(cx, |p, cx| {
+                p.update(cx, |app| {
+                    if let state::Phase::Open(o) = &app.phase
+                        && o.vault.entry(id).is_some_and(|e| f.fills(e).is_some())
+                    {
+                        pid = app.browsers.pid(&f);
+                        acts = app.browsers.fill_front(&f, id, &o.vault);
+                    }
+                })
+            });
+            if !acts.is_empty() {
+                // Unlocking for this left us in front.
+                if let Some(pid) = pid {
+                    desktop::give_back(pid);
+                }
+                return self.browser_acts(acts, window, cx);
+            }
+        }
         let choice = match (item, choice) {
             (Item::Entry(_) | Item::Key(_), Choice::Main | Choice::Connect) => Choice::CopyPassword,
             (Item::Host(_), Choice::Main) => Choice::Connect,
@@ -536,6 +798,13 @@ impl Shell {
             update::relaunch(path);
             cx.quit();
             return;
+        }
+        let fills = {
+            let b = &self.panel.read(cx).state().browsers;
+            b.any_allowed() && desktop::default_browser().is_some_and(|id| b.can_open_in(&id))
+        };
+        if fills != self.panel.read(cx).state().opens_and_fills {
+            self.panel.update(cx, |p, cx| p.update(cx, |app| app.opens_and_fills = fills));
         }
         let on_servers = !self.hidden && window.is_window_active() && self.panel.read(cx).state().open().is_some_and(|o| o.section == state::Section::SshHosts);
         let watching = on_servers || self.quick.is_some();
@@ -712,6 +981,11 @@ impl App {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(unix)]
+    if setup::is_helper(&args[1..]) {
+        let socket = setup::helper_socket(&args[1..]).unwrap_or_else(|| Paths::platform().browsers);
+        std::process::exit(wardlight_browser::host::run(&socket));
+    }
     if args.get(1).map(String::as_str) == Some("import") {
         std::process::exit(cli::run(&args[2..]));
     }
@@ -726,6 +1000,9 @@ fn main() {
         let (w, h) = s.split_once('x')?;
         Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))
     });
+
+    let driven = demo && args.iter().any(|a| a == "--drive");
+    let any_front = driven;
 
     let paths = if demo {
         let dir = std::env::temp_dir().join(format!("wardlight-demo-{}", std::process::id()));
@@ -753,10 +1030,21 @@ fn main() {
         paths
     } else if let Some(v) = vault_arg {
         let dir = v.parent().map(PathBuf::from).unwrap_or_default();
-        Paths { vault: v, ssh: Paths::platform().ssh, ..Paths::in_dir(&dir) }
+        let real = Paths::platform();
+        Paths { vault: v, ssh: real.ssh, browsers: real.browsers, home: real.home, ..Paths::in_dir(&dir) }
     } else {
         Paths::platform()
     };
+
+    // Wardlight moved or was updated: the browsers it's set up in follow.
+    // A build run from the command line leaves them alone.
+    if let (false, Ok(exe), Some(data)) = (demo, std::env::current_exe(), paths.browsers.parent())
+        && exe.components().any(|c| c.as_os_str().to_string_lossy().ends_with(".app"))
+    {
+        for b in setup::Browser::ALL {
+            let _ = b.refresh(&paths.home, data, &exe);
+        }
+    }
 
     biometric::probe();
     sleep::install();
@@ -797,6 +1085,7 @@ fn main() {
             window_decorations: Some(WindowDecorations::Client),
             window_min_size: Some(size(px(380.), px(520.))),
             app_id: Some("wardlight".into()),
+            focus: !driven,
             ..Default::default()
         };
         let window = cx.open_window(options, |window, cx| {
@@ -813,6 +1102,19 @@ fn main() {
                         events = Some(rx);
                     }
                     Err(e) => app.agent_error = Some(e),
+                }
+            }
+            #[allow(unused_mut)]
+            let mut browsers = None;
+            #[cfg(target_os = "macos")]
+            {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                match wardlight_browser::server::Server::start(&paths.browsers, move |e| drop(tx.unbounded_send(e))) {
+                    Ok(s) => {
+                        app.browsers.server = Some(s);
+                        browsers = Some(rx);
+                    }
+                    Err(e) => app.browsers.error = Some(e),
                 }
             }
             if let Some(o) = &open_at {
@@ -834,7 +1136,18 @@ fn main() {
             }
             let quick = open_at.as_deref() == Some("quick");
             cx.new(|cx| {
-                let mut shell = Shell::new(app, events, window, cx);
+                let mut shell = Shell::new(app, events, browsers, window, cx);
+                if driven {
+                    let mut lines = drive::start();
+                    shell._events.push(cx.spawn_in(window, async move |this, cx| {
+                        while let Some(l) = lines.next().await {
+                            if this.update_in(cx, |shell, window, cx| shell.drive(&l, window, cx)).is_err() {
+                                break;
+                            }
+                        }
+                    }));
+                }
+                shell.any_front = any_front;
                 shell.quick_next = quick.then_some(false);
                 shell
             })
@@ -860,7 +1173,7 @@ fn main() {
                 }
             }
         }
-        if !background {
+        if !background && !driven {
             cx.activate(true);
         }
     });
@@ -887,6 +1200,7 @@ fn small_window<S: 'static>(
         is_resizable: false,
         is_minimizable: false,
         display_id: Some(display.id()),
+        focus: !drive::quiet(),
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };

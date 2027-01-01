@@ -18,6 +18,7 @@ use crate::clip::Clip;
 use crate::config::{Paths, Settings, ThemePref};
 use crate::agent::Agent;
 use crate::biometric;
+use crate::browser::{Act as BrowserAct, Browsers};
 use crate::enclave;
 use crate::keychain;
 use crate::live::{Live, Tunnels};
@@ -635,6 +636,8 @@ pub struct App {
     pub open_host: Option<String>,
     /// Screenshot mode: open the "write config" preview on SSH Hosts.
     pub auto_write: bool,
+    /// Screenshot mode: how far down to scroll Settings.
+    pub settings_at: Option<f32>,
     pub updater: crate::update::Updater,
     pub generator: crate::ui::generator::Generator,
     /// ⌘K: the query, the selected row, focus frames, and the last query
@@ -660,7 +663,14 @@ pub struct App {
     pub notices: Vec<(String, String)>,
     /// Why the quick access shortcut doesn't work.
     pub quick_error: Option<String>,
-    /// The app whose `ssh` is waiting on the lock screen.
+    /// Connected browsers.
+    pub browsers: Browsers,
+    /// What came of them while the vault opened or changed, for the shell.
+    pub browser_acts: Vec<BrowserAct>,
+    /// Opening a login's site fills it too, because the default browser is
+    /// connected. The shell keeps this up to date.
+    pub opens_and_fills: bool,
+    /// Who is waiting, and for what: shown on the lock screen.
     pub unlock_for: Option<String>,
 }
 
@@ -689,6 +699,7 @@ impl App {
             open_at: None,
             open_host: None,
             auto_write: false,
+            settings_at: None,
             updater: crate::update::Updater::new(),
             generator: Default::default(),
             palette_query: String::new(),
@@ -703,6 +714,9 @@ impl App {
             mac_chrome: false,
             notices: Vec::new(),
             quick_error: None,
+            browsers: Browsers::default(),
+            browser_acts: Vec::new(),
+            opens_and_fills: false,
             unlock_for: None,
         }
     }
@@ -1041,6 +1055,23 @@ impl App {
             o.health = assess(&o.vault);
             crate::ui::keep_ssh_config(o);
         }
+        self.sync_browsers();
+    }
+
+    /// The vault or the list of allowed browsers changed.
+    fn sync_browsers(&mut self) {
+        if let Phase::Open(o) = &self.phase {
+            self.browser_acts.extend(self.browsers.sync(&o.vault));
+        }
+    }
+
+    /// The person answered whether a browser may fill logins.
+    pub fn allow_browser(&mut self, link: u64, yes: bool) {
+        let Some(b) = self.browsers.allow(link, yes) else { return };
+        if let Some(o) = self.open_mut() {
+            o.vault.browsers.push(b);
+            self.persist();
+        }
     }
 
     /// Locks: drops the decrypted vault and the key (both zeroize on drop)
@@ -1053,6 +1084,8 @@ impl App {
         if let Some(a) = &self.agent {
             a.lock();
         }
+        self.browsers.lock();
+        self.browser_acts.clear();
         self.palette = false;
         self.generator.open = false;
         self.pick = None;

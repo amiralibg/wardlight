@@ -37,6 +37,8 @@ pub struct Prompt {
     /// Offer "don't ask again until I lock".
     pub can_remember: bool,
     pub asked: Instant,
+    /// The browser connection this is about, when it isn't a key.
+    pub browser: Option<u64>,
     use_of: (String, Vec<u8>),
     reply: mpsc::Sender<Answer>,
 }
@@ -50,6 +52,21 @@ pub enum Answer {
 }
 
 impl Prompt {
+    /// May this browser fill logins? Nobody waits on the channel: the shell
+    /// reads the answer where it closes the window.
+    pub fn for_browser(link: u64, name: &str) -> Self {
+        Self {
+            title: format!("Fill logins in {name}?"),
+            detail: format!("You’ll only be asked once. {name} gets one login at a time, when you ask for it."),
+            app: name.into(),
+            can_remember: false,
+            asked: Instant::now(),
+            browser: Some(link),
+            use_of: Default::default(),
+            reply: mpsc::channel().0,
+        }
+    }
+
     pub fn answer(&self, a: Answer) {
         let _ = self.reply.send(a);
     }
@@ -250,7 +267,7 @@ impl Gate for Shared {
             let server = ask.host_key.as_ref().and_then(|k| self.server_name(&s.hosts, k));
             let (title, detail) = words(ask, &name, server.as_deref());
             let (tx, rx) = mpsc::channel();
-            let prompt = Prompt { title, detail, app: ask.peer.app.clone(), can_remember: quiet, asked: Instant::now(), use_of: use_of.clone(), reply: tx };
+            let prompt = Prompt { title, detail, app: ask.peer.app.clone(), can_remember: quiet, asked: Instant::now(), browser: None, use_of: use_of.clone(), reply: tx };
             (prompt, rx, rule)
         };
         self.events.unbounded_send(Event::Approve(prompt)).ok()?;

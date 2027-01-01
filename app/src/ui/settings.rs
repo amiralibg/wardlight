@@ -18,6 +18,7 @@ use super::keys::tilde;
 use crate::config::{AccentPref, LookPref, QuickKey, TerminalPref, ThemePref};
 use wardlight_ssh::launch::Terminal;
 use crate::biometric;
+use wardlight_browser::setup::Browser;
 use crate::state::{App, ChangeForm, PickFor, PickKind, PickRequest};
 use crate::update::{CURRENT, Status};
 
@@ -77,6 +78,10 @@ pub fn view(ui: &mut Ui, app: &mut App) {
         app.save_settings();
     }
     poll_change(ui, app);
+    if let Some(y) = app.settings_at.take() {
+        let id = ui.scroll_id("settings");
+        ui.scroll_to(id, y);
+    }
     let before = app.settings.clone();
     let mut change = false;
     let mut choose_dir = false;
@@ -84,6 +89,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let mut open_update = false;
     let mut remember: Option<bool> = None;
     let demo = app.demo;
+    let browsers_error = app.browsers.error.clone();
     let narrow = app.narrow;
     let backup_dir = app.backup_dir();
     let sensor = biometric::kind();
@@ -101,6 +107,8 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let quick_error = app.quick_error.clone();
     let at_login = crate::desktop::login_item();
     let mut set_login: Option<bool> = None;
+    let browsers: Vec<BrowserRow> = Browser::ALL.into_iter().filter(|b| b.installed()).map(|b| BrowserRow::of(app, b)).collect();
+    let mut browser_do: Option<(Browser, BrowserDo)> = None;
     let s = &mut app.settings;
     let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 28.0, bottom: 30.0 };
     kit::panel(ui, |ui| {
@@ -273,6 +281,18 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                     });
                 }
 
+                if !browsers.is_empty() {
+                    section(ui, "browsers");
+                    if let Some(e) = &browsers_error {
+                        kit::note(ui, "triangle-alert", capital_error(e), true);
+                    }
+                    for b in &browsers {
+                        if let Some(d) = browser_row(ui, b, demo) {
+                            browser_do = Some((b.browser, d));
+                        }
+                    }
+                }
+
                 section(ui, "backups");
                 kit::kv_row(ui, "schedule", |ui| {
                     let mut mode: u8 = if !s.backup.enabled { 0 } else if s.backup.every_hours >= 168 { 2 } else { 1 };
@@ -331,6 +351,11 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     {
         ui.toast(Toast::new("Couldn't change that").description(e).danger());
     }
+    if let Some((b, d)) = browser_do
+        && let Err(e) = do_browser(app, b, d)
+    {
+        ui.toast(Toast::new(format!("Couldn't change {}", b.name())).description(e).danger());
+    }
     if let Some(on) = remember {
         set_remember(ui, app, on);
     }
@@ -354,6 +379,105 @@ pub fn view(ui: &mut Ui, app: &mut App) {
         });
     }
     change_dialog(ui, app);
+}
+
+struct BrowserRow {
+    browser: Browser,
+    /// Pointed at Wardlight.
+    set_up: bool,
+    /// Connected, and whether it was allowed.
+    link: Option<bool>,
+    old: bool,
+}
+
+impl BrowserRow {
+    fn of(app: &App, browser: Browser) -> Self {
+        let link = app.browsers.state(browser);
+        // The demo has nothing set up, whoever is connected.
+        let set_up = browser.is_set_up(&app.paths.home) || app.demo && link.is_some();
+        Self { browser, set_up, link, old: app.browsers.is_old(browser) }
+    }
+}
+
+pub enum BrowserDo {
+    SetUp,
+    Show,
+    Allow,
+    Off,
+}
+
+fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool) -> Option<BrowserDo> {
+    let name = b.browser.name();
+    let mut act = None;
+    let steps = match b.browser {
+        Browser::Ardia => "In Ardia, open Settings › Profiles › Extensions, choose Load Unpacked Extension, and drag in the folder.",
+        Browser::Chrome => "In Chrome, open chrome://extensions, turn on Developer mode, press Load unpacked, and drag in the folder.",
+        Browser::Zen => "In Zen, set xpinstall.signatures.required to false in about:config. Then open about:addons, press the gear, choose Install Add-on From File, and drag in the file.",
+    };
+    let (title, hint) = match (b.set_up, b.link) {
+        (true, Some(true)) if b.old && b.browser == Browser::Zen => ("Connected, with an older extension".to_owned(), "Install the new one over it: about:addons, the gear, Install Add-on From File."),
+        (true, Some(true)) => (String::new(), ""),
+        (true, Some(false)) => (format!("{name} is asking to fill logins"), ""),
+        (true, None) => ("Waiting for its extension".into(), steps),
+        (false, _) => (format!("Fill logins in {name}"), if demo { "Off for the demo vault." } else { "" }),
+    };
+    kit::kv_row(ui, name, |ui| {
+        if b.set_up && b.link == Some(true) && title.is_empty() {
+            let lit = kit::lit_text(ui);
+            ui.row().gap(9).align(Align::Center).show(|ui| {
+                kit::dot(ui, kit::Dot::Lit);
+                kit::text(ui, "Connected", TextRole::BodyStrong, Some(14.0), lit);
+            });
+        } else {
+            label(ui, &title, (!hint.is_empty()).then_some(hint));
+        }
+    }, |ui| {
+        ui.scope(name, |ui| match (b.set_up, b.link) {
+            (false, _) if demo => {}
+            (false, _) => {
+                if kit::key_chip(ui, "", "set up", false) {
+                    act = Some(BrowserDo::SetUp);
+                }
+            }
+            (true, link) => {
+                if link == Some(false) && kit::key_chip(ui, "", "allow…", true) {
+                    act = Some(BrowserDo::Allow);
+                }
+                if (link.is_none() || b.old) && kit::key_chip(ui, "", if b.browser == Browser::Zen { "show file" } else { "show folder" }, link.is_none()) {
+                    act = Some(BrowserDo::Show);
+                }
+                if kit::key_chip(ui, "", "turn off", false) {
+                    act = Some(BrowserDo::Off);
+                }
+            }
+        });
+    });
+    act
+}
+
+pub fn do_browser(app: &mut App, b: Browser, what: BrowserDo) -> Result<(), String> {
+    let data = app.paths.browsers.parent().ok_or("no data folder")?.to_path_buf();
+    let home = app.paths.home.clone();
+    match what {
+        BrowserDo::SetUp => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let it = b.set_up(&home, &data, &exe).map_err(|e| e.to_string())?;
+            crate::util::show_file(&it)
+        }
+        BrowserDo::Show => crate::util::show_file(&b.extension(&data)),
+        BrowserDo::Allow => {
+            app.browser_acts.extend(app.browsers.stranger(b));
+            Ok(())
+        }
+        BrowserDo::Off => {
+            b.take_down(&home).map_err(|e| e.to_string())?;
+            if let Some(o) = app.open_mut() {
+                o.vault.browsers.retain(|x| x.name != b.name());
+                app.persist();
+            }
+            Ok(())
+        }
+    }
 }
 
 fn set_remember(ui: &mut Ui, app: &mut App, on: bool) {

@@ -14,7 +14,7 @@ pub enum Call {
     Quit,
 }
 
-pub use imp::{Desktop, hide, login_item, set_login_item, show};
+pub use imp::{Desktop, default_browser, front_app, give_back, hide, login_item, set_login_item, show};
 
 /// Can the window hide and leave Wardlight running?
 pub const STAYS: bool = cfg!(target_os = "macos");
@@ -126,6 +126,53 @@ mod imp {
         }
     }
 
+    /// The process id of the app in front.
+    pub fn front_app() -> Option<i32> {
+        unsafe {
+            let ws: *mut Object = msg_send![objc::class!(NSWorkspace), sharedWorkspace];
+            let app: *mut Object = msg_send![ws, frontmostApplication];
+            if app.is_null() {
+                return None;
+            }
+            let pid: i32 = msg_send![app, processIdentifier];
+            (pid > 0).then_some(pid)
+        }
+    }
+
+    /// Brings the app we came from back in front, if we're there now.
+    pub fn give_back(pid: i32) {
+        if front_app() != Some(std::process::id() as i32) {
+            return;
+        }
+        unsafe {
+            let app: *mut Object = msg_send![objc::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if !app.is_null() {
+                let _: bool = msg_send![app, activateWithOptions: 0usize];
+            }
+        }
+    }
+
+    /// The bundle id of the app that opens web pages.
+    pub fn default_browser() -> Option<String> {
+        use objc2_foundation::NSString;
+        unsafe {
+            let text = NSString::from_str("https://example.com");
+            let text: *const NSString = &*text;
+            let url: *mut Object = msg_send![objc::class!(NSURL), URLWithString: text.cast::<Object>()];
+            let ws: *mut Object = msg_send![objc::class!(NSWorkspace), sharedWorkspace];
+            let app: *mut Object = msg_send![ws, URLForApplicationToOpenURL: url];
+            if app.is_null() {
+                return None;
+            }
+            let bundle: *mut Object = msg_send![objc::class!(NSBundle), bundleWithURL: app];
+            if bundle.is_null() {
+                return None;
+            }
+            let id: *mut Object = msg_send![bundle, bundleIdentifier];
+            id.cast::<NSString>().as_ref().map(ToString::to_string)
+        }
+    }
+
     fn agent_file() -> Option<PathBuf> {
         Some(wardlight_ssh::config::home()?.join("Library/LaunchAgents/dev.wardlight.Wardlight.plist"))
     }
@@ -188,6 +235,13 @@ mod imp {
     pub fn hide(_: &Window) {}
     pub fn show(window: &Window) {
         window.activate_window();
+    }
+    pub fn front_app() -> Option<i32> {
+        None
+    }
+    pub fn give_back(_: i32) {}
+    pub fn default_browser() -> Option<String> {
+        None
     }
     pub fn login_item() -> bool {
         false

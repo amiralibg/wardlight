@@ -36,6 +36,11 @@
   the one-time code front and center. Weak and reused passwords are listed
   under Health. Site marks ship with the app, so it never contacts a site for
   an icon.
+- **Fills logins in the browser** (Ardia, Zen and Chrome on a Mac). A lantern
+  in the sign-in field lights when you have a login for the site; click it and
+  the user name, password or one-time code goes in. Or press `⇧⌘ Space` and
+  Return. Sites are matched by who owns the domain, so a lookalike gets
+  nothing.
 - **SSH without key files.** Wardlight is an SSH agent: `ssh`, `git`, `scp`
   and the rest get signatures from the keys in your vault, and the keys never
   touch the disk. The first time an app uses a key, Wardlight says which app,
@@ -46,8 +51,9 @@
   iTerm or Terminal, switch on tunnels, run saved commands, and keep the sudo
   password one click away. Once set up, your `~/.ssh/config` follows the
   vault, so `ssh prod-db` works in any terminal.
-- **Quick access** (macOS): `⇧⌘ Space` from any app, type a few letters, and
-  Return copies the password or connects to the server.
+- **Quick access** (macOS): `⇧⌘ Space` from any app. Over a browser, the login
+  for the site in front comes first and Return fills it. Otherwise type a few
+  letters, and Return copies the password or connects to the server.
 - **SSH keys**: generate ed25519 or RSA 4096, or import OpenSSH keys you
   already have. Export one encrypted with a passphrase when you must.
 - **Backups**: scheduled encrypted backups with a timeline, encrypted exports
@@ -199,6 +205,52 @@ Servers are checked for an answer when you look at them, at most every five
 minutes each. A check is one connection that reads the SSH greeting, which
 some servers log.
 
+## How filling works
+
+**Settings → Browsers → Set up** writes two things: a small file that tells the
+browser how to start Wardlight's helper, and the extension, which you install
+once:
+
+| Browser | Installing the extension |
+| --- | --- |
+| Ardia | Settings › Profiles › Extensions › **Load Unpacked Extension…**, then the folder Wardlight shows. Each profile has its own. |
+| Chrome | `chrome://extensions`, turn on **Developer mode**, **Load unpacked**, then the folder. |
+| Zen | Set `xpinstall.signatures.required` to `false` in `about:config`. Then `about:addons`, the gear, **Install Add-on From File…**, and the `.xpi` file. |
+
+Wardlight then asks once whether that browser may fill logins. Reload pages
+that were already open.
+
+```text
+page ── extension ──(native messaging)── helper ──(socket)── Wardlight ── vault
+```
+
+- **The extension never has your logins.** It says which page is in front, and
+  Wardlight answers with yes or no. One login crosses over, after you click the
+  lantern, press Return in quick access, or choose **Open and fill**. It gets
+  only what the page has a field for. When a site asks for the user name and
+  the password on separate pages, the password follows by itself within a
+  minute.
+- **The right site.** Logins match by registrable domain, using the
+  [public suffix list](https://publicsuffix.org): `gist.github.com` is GitHub,
+  `github.com.example.net` isn't, and two people's pages on `github.io` are two
+  sites. Plain `http` pages get nothing, except on this computer and your local
+  network. A sign-in form in a frame is filled only if the page around it
+  belongs to the same site.
+- **What a page can find out.** It can see that Wardlight is installed, because
+  the lantern is an element in the page. It can't see whether it's lit.
+- **Hidden or covered lanterns.** If the page has faded out or covered the
+  lantern, a click opens quick access to confirm instead of filling. Ardia and
+  Chrome report this reliably; in Zen the check is Wardlight's own and
+  simpler.
+- **Who may ask.** The socket answers only Wardlight's own helper, started for
+  our extension by a browser that carries its maker's code signature, and then
+  only if you allowed it. The list of allowed browsers is in the vault.
+- **Locked** means locked: the lantern goes dark and nothing is answered. Click
+  it and the lock screen says who is waiting; unlocking carries on.
+
+None of this protects you from malware that already runs as you: it can drive
+the browser itself. Saving new logins from the browser isn't there yet.
+
 ## Keyboard
 
 | Key | Action |
@@ -210,7 +262,7 @@ some servers log.
 | `⌘F` | Search the list |
 | `⌘L` | Lock |
 | `↑` `↓` | Move through the list |
-| `↵` | Open the site with the password copied; connect to the server |
+| `↵` | Open the site and fill it (or copy the password, without a connected browser); connect to the server |
 | `C` `U` `T` | Copy password (or the ssh command), username, one-time code |
 | `R` `E` `F` `H` | Show, edit, favorite, history |
 | `M` `W` | Map or list, SSH config (Servers) |
@@ -273,7 +325,8 @@ is in [`crates/vault`](crates/vault).
 - [x] Server map, tunnels and saved commands; quick access from any app (macOS)
 - [ ] File transfer, and the agent on Windows
 - [x] Touch ID, Windows Hello and fingerprint unlock; translucent window
-- [ ] Browser autofill, sync through a folder you choose
+- [x] Filling logins and one-time codes in Ardia, Zen and Chrome (macOS)
+- [ ] Saving logins from the browser, sync through a folder you choose
 
 ## Build from source
 
@@ -310,6 +363,7 @@ Useful commands:
 cargo test --workspace --exclude wardlight   # the vault and SSH crates
 scripts/bundle-macos.sh                      # dist/Wardlight.app and a .dmg
 cargo run -p wardlight-brand                 # re-render icons and wordmarks
+node scripts/browser-e2e/run.mjs ardia       # fill logins in a real browser: ardia, chrome or zen
 ```
 
 The workspace:
@@ -319,6 +373,7 @@ The workspace:
 | `app/` | The desktop app: GPUI shell, title bar, lumen screens |
 | `crates/vault` | The vault format, crypto, merge, import and export, TOTP, generator |
 | `crates/ssh` | Key generation and import/export, `~/.ssh/config` parsing and the managed block |
+| `crates/browser` | Site matching, the bridge to browsers and who may use it, and the extension |
 | `crates/brand` | Renders the icons and wordmarks in `assets/` |
 
 Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml)

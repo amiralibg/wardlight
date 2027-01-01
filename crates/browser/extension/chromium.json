@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Wardlight",
+  "version": "@VERSION@",
+  "description": "Fills your logins and one-time codes from Wardlight on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs2lVVywJtQGuTY4qlwMl2Wex0wTAiGwySgepUj1sHoYm8WX8jcAQcJSQNnUwcVs+qfHtNCJpRWPyDmXF/AJEKJ8OReAbghrYEXGfLnVuijqSSANdGIVdf943YnbGx+FfrETcxWhYHCPkzzyfShlP1Q+QgTvLpLvGZEaozlQ6Tri7GvjbbrqSRvLKqmEjM538OfQKFbRLwwDSpDH+Sm4yjRDUc2KVD03XEW92oST4EhOynOgz5ERIX5zxE0h9+5QsCYQaLHvg76BrK91xZUMmC45D+wR4MHylFHariYs7ugj4t+yh5QbJdYBAiOdPw7hd+hW9w7PN7TPd0umfihoZpwIDAQAB",
+  "minimum_chrome_version": "111",
+  "icons": { "48": "icon-48.png", "128": "icon-128.png" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["nativeMessaging", "storage"],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [
+    { "matches": ["https://*/*", "http://*/*"], "js": ["page.js"], "run_at": "document_idle", "all_frames": true }
+  ]
+}

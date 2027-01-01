@@ -12,6 +12,7 @@ lumen-gpui = { path = "../../lumen/crates/lumen-gpui" }
 lumen-text = { path = "../../lumen/crates/lumen-text" }
 wardlight-vault.workspace = true
 wardlight-ssh.workspace = true
+wardlight-browser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

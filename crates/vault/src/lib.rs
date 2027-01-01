@@ -26,6 +26,6 @@ pub mod totp;
 
 pub use crypto::{KdfParams, MasterKey};
 pub use error::{Error, Result};
-pub use model::{AgentRule, Counts, Entry, PasswordChange, SshHost, SshKey, Tunnel, Vault};
+pub use model::{AgentRule, AllowedBrowser, Counts, Entry, PasswordChange, SshHost, SshKey, Tunnel, Vault};
 pub use secret::Hidden;
 pub use store::{Session, VaultFile};

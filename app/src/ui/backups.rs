@@ -989,7 +989,7 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act) {
             let dir = app.backup_dir();
             let Some(o) = app.open_mut() else { return };
             let Some(flow) = o.backups.import.take() else { return };
-            let ImportStep::Review { incoming, replace, .. } = flow.step else {
+            let ImportStep::Review { mut incoming, replace, .. } = flow.step else {
                 o.backups.import = Some(flow);
                 return;
             };
@@ -1007,6 +1007,8 @@ fn apply(ui: &mut Ui, app: &mut App, act: Act) {
                     return;
                 }
                 let n = items(&incoming);
+                // Which browsers may fill is this computer's business.
+                incoming.browsers = std::mem::take(&mut o.vault.browsers);
                 o.vault = incoming;
                 msg = format!("Replaced with {} · the old vault is in {}", plural(n, "item"), tilde(&safety));
             } else {

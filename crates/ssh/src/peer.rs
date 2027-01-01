@@ -14,11 +14,23 @@ const MAX_DEPTH: usize = 24;
 
 /// The client behind `stream`, or `None` if it belongs to another user.
 pub fn of(stream: &UnixStream) -> Option<Peer> {
+    Some(describe(client(stream)?, sys::path, sys::parent))
+}
+
+/// The process behind `stream`, or `None` if it belongs to another user.
+pub fn client(stream: &UnixStream) -> Option<i32> {
     let (pid, uid) = sys::credentials(stream)?;
-    if uid != unsafe { libc::geteuid() } {
-        return None;
-    }
-    Some(describe(pid, sys::path, sys::parent))
+    (uid == unsafe { libc::geteuid() }).then_some(pid)
+}
+
+/// A process's executable.
+pub fn executable(pid: i32) -> Option<PathBuf> {
+    sys::path(pid)
+}
+
+/// A process's parent.
+pub fn parent(pid: i32) -> Option<i32> {
+    sys::parent(pid)
 }
 
 /// Programs that only carry another program.

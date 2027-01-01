@@ -145,7 +145,7 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
             ui.column().fill_width().align(Align::Center).gap(4).pad(Sides { left: 0.0, right: 0.0, top: 6.0, bottom: 4.0 }).show(|ui| {
                 kit::centered(ui, title, TextRole::Heading1, fg, 330.0);
                 if let Some(who) = &asking {
-                    kit::centered(ui, format!("{who} is waiting for an SSH key"), TextRole::Body, sec, 330.0);
+                    kit::centered(ui, who.clone(), TextRole::Body, sec, 330.0);
                 } else if demo {
                     kit::centered(ui, "This is the demo. The password is wardlight-demo.", TextRole::Body, sec, 330.0);
                 }
@@ -184,11 +184,12 @@ pub fn unlock(ui: &mut Ui, app: &mut App) {
         if let Some(a) = &app.agent {
             a.refuse_unlock();
         }
+        app.browsers.give_up();
         app.unlock_for = None;
     }
     // Whoever was waiting may have given up.
     if app.unlock_for.is_some() {
-        if !app.agent.as_ref().is_some_and(crate::agent::Agent::is_waiting) {
+        if !app.agent.as_ref().is_some_and(crate::agent::Agent::is_waiting) && !app.browsers.is_waiting() {
             app.unlock_for = None;
         }
         ui.request_repaint_after(1.0);

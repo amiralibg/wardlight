@@ -17,6 +17,7 @@ mod shell;
 mod unlock;
 mod update;
 
+pub use settings::{BrowserDo, do_browser};
 pub use hosts::{connect, keep_config as keep_ssh_config};
 
 use lumen_gpui::lumen_core::{Accent, Color, Look, Mode, Token, Ui};
