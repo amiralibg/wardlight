@@ -2,7 +2,7 @@
 //! reads it for the title bar and drives the timers.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -542,9 +542,36 @@ pub struct ChangeForm {
     pub focus: u8,
 }
 
+/// Sub-pages in Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Security,
+    Integrations,
+    Backups,
+}
+
+impl SettingsTab {
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s {
+            "general" | "appearance" => Some(Self::General),
+            "security" => Some(Self::Security),
+            "integrations" | "browsers" | "extensions" | "apps" => Some(Self::Integrations),
+            "backups" | "updates" => Some(Self::Backups),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SettingsView {
+    pub tab: SettingsTab,
     pub change: Option<ChangeForm>,
+    /// Expanded how-to guides in Extensions & Apps (e.g. `"ardia"`, `"ssh"`).
+    pub guides: HashSet<&'static str>,
+    /// Last copied snippet key and timestamp for `✓ Copied` feedback.
+    pub copied: Option<(&'static str, f64)>,
 }
 
 /// First-item lighting (v2-illustrations), per list: was it empty last
@@ -638,6 +665,8 @@ pub struct App {
     pub auto_write: bool,
     /// Screenshot mode: how far down to scroll Settings.
     pub settings_at: Option<f32>,
+    /// Screenshot mode: which Settings tab to open on.
+    pub open_settings_tab: Option<SettingsTab>,
     pub updater: crate::update::Updater,
     pub generator: crate::ui::generator::Generator,
     /// ⌘K: the query, the selected row, focus frames, and the last query
@@ -700,6 +729,7 @@ impl App {
             open_host: None,
             auto_write: false,
             settings_at: None,
+            open_settings_tab: None,
             updater: crate::update::Updater::new(),
             generator: Default::default(),
             palette_query: String::new(),
@@ -1010,7 +1040,7 @@ impl App {
             keys: KeysView::default(),
             hosts: HostsView { auto_write: std::mem::take(&mut self.auto_write), map: self.settings.server_map, ..HostsView::default() },
             backups: BackupsView::default(),
-            prefs: SettingsView::default(),
+            prefs: SettingsView { tab: self.open_settings_tab.take().unwrap_or_default(), ..SettingsView::default() },
             lights: Lights::default(),
             health: HashMap::new(),
             ssh_dir: self.paths.ssh.clone(),

@@ -85,6 +85,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("go-keys", "Go to SSH keys", "3"),
     ("go-backups", "Go to Backups", "4"),
     ("go-settings", "Go to Settings", ","),
+    ("go-integrations", "Extensions & apps setup", ""),
     ("check-updates", "Check for updates", ""),
     ("lock", "Lock", "L"),
 ];

@@ -278,6 +278,12 @@ fn run_command(app: &mut App, cmd: &str, now: f64) {
         "go-hosts" => go(app, Section::SshHosts),
         "go-backups" => go(app, Section::Backups),
         "go-settings" => go(app, Section::Settings),
+        "go-integrations" => {
+            if let Some(o) = app.open_mut() {
+                o.section = Section::Settings;
+                o.prefs.tab = crate::state::SettingsTab::Integrations;
+            }
+        }
         "new-entry" => {
             go(app, Section::Passwords);
             passwords::new_entry(app);

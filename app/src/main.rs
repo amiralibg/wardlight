@@ -370,8 +370,22 @@ impl Shell {
                 p.update(cx, |app| {
                     let (arg, y) = arg.split_once(" at ").unwrap_or((arg, ""));
                     app.settings_at = y.parse().ok();
+                    let (sec, extra) = arg.split_once(':').unwrap_or((arg, ""));
                     if let Some(o) = app.open_mut() {
-                        o.section = state::Section::ALL.into_iter().find(|s| s.slug() == arg).unwrap_or(o.section);
+                        o.section = state::Section::ALL.into_iter().find(|s| s.slug() == sec).unwrap_or(o.section);
+                        if o.section == state::Section::Settings {
+                            let (tab_s, guide_s) = extra.split_once('+').unwrap_or((extra, ""));
+                            if let Some(tab) = state::SettingsTab::from_slug(tab_s) {
+                                o.prefs.tab = tab;
+                            }
+                            if !guide_s.is_empty() {
+                                for g in ["ardia", "zen", "chrome", "ssh", "git", "import"] {
+                                    if g == guide_s {
+                                        o.prefs.guides.insert(g);
+                                    }
+                                }
+                            }
+                        }
                     }
                 })
             }),
@@ -1122,6 +1136,9 @@ fn main() {
                 app.open_at = state::Section::ALL.into_iter().find(|s| s.slug().replace(' ', "-") == section || s.name().eq_ignore_ascii_case(section));
                 app.auto_write = extra == "write";
                 app.open_host = (!extra.is_empty()).then(|| extra.to_owned());
+                if app.open_at == Some(state::Section::Settings) {
+                    app.open_settings_tab = state::SettingsTab::from_slug(extra);
+                }
                 if let Some(q) = extra.strip_prefix("palette") {
                     app.palette = true;
                     app.palette_query = q.trim_start_matches('=').to_owned();

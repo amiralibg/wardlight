@@ -1,30 +1,39 @@
-//! Settings (v2-settings): appearance, security, backups, updates.
+//! Settings: appearance, security, extensions & system apps, backups and updates.
 //!
 //! Everything here lives in settings.json next to the vault: readable before
 //! unlock, nothing secret. Each change is saved immediately.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use lumen_gpui::lumen_core::input::CursorIcon;
-use lumen_gpui::lumen_core::layout::{Size, Style};
+use lumen_gpui::lumen_core::layout::{Dir, Size, Style};
+use lumen_gpui::lumen_core::math::Corners;
 use lumen_gpui::lumen_core::ui::Sense;
 use lumen_gpui::lumen_core::widgets::Toast;
 use lumen_gpui::lumen_core::{Align, Color, Ease, Key, Sides, TextRole, Token, Ui, vec2};
+use wardlight_browser::setup::Browser;
+use wardlight_ssh::launch::Terminal;
 use wardlight_vault::KdfParams;
 use zeroize::Zeroizing;
 
-use super::kit;
 use super::keys::tilde;
-use crate::config::{AccentPref, LookPref, QuickKey, TerminalPref, ThemePref};
-use wardlight_ssh::launch::Terminal;
+use super::kit;
 use crate::biometric;
-use wardlight_browser::setup::Browser;
-use crate::state::{App, ChangeForm, PickFor, PickKind, PickRequest};
+use crate::config::{AccentPref, LookPref, QuickKey, TerminalPref, ThemePref};
+use crate::state::{App, ChangeForm, PickFor, PickKind, PickRequest, Section, SettingsTab};
 use crate::update::{CURRENT, Status};
 
-fn section(ui: &mut Ui, s: &str) {
-    let c = ui.color(Token::Foreground);
-    ui.row().pad(Sides { left: 0.0, right: 0.0, top: 26.0, bottom: 8.0 }).show(|ui| kit::text(ui, kit::capital(s), TextRole::BodyStrong, Some(15.0), c));
+fn section(ui: &mut Ui, s: &str, hint: Option<&str>) {
+    let fg = ui.color(Token::Foreground);
+    let muted = ui.color(Token::TextMuted);
+    ui.column().fill_width().gap(3).pad(Sides { left: 0.0, right: 0.0, top: 24.0, bottom: 8.0 }).show(|ui| {
+        kit::text(ui, kit::capital(s), TextRole::BodyStrong, Some(15.0), fg);
+        if let Some(h) = hint {
+            kit::wrap_text(ui, h, 12.5, muted);
+        }
+    });
 }
 
 /// Body text with a muted hint below it.
@@ -35,14 +44,82 @@ fn label(ui: &mut Ui, text: &str, hint: Option<&str>) {
     if let Some(h) = hint {
         let muted = ui.color(Token::TextMuted);
         let mut st = ui.text_style(TextRole::Body);
-        st.size = 12.0;
-        st.line_height = 17.0;
+        st.size = 12.5;
+        st.line_height = 18.0;
         ui.text_leaf(h.to_owned(), st, muted, true, false, Style { width: Size::FILL, ..Style::default() });
     }
 }
 
 fn capital_error(e: &str) -> String {
     format!("{}.", kit::capital(e).trim_end_matches('.'))
+}
+
+/// A subtle card for step-by-step setup guides and copyable snippets.
+fn guide_box(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
+    let bg = ui.color(Token::Background);
+    let line = ui.color(Token::BorderSubtle);
+    ui.row().fill_width().pad(Sides { left: 0.0, right: 0.0, top: 0.0, bottom: 14.0 }).show(|ui| {
+        ui.begin(
+            Style { dir: Dir::Column, width: Size::FILL, pad: Sides::xy(16.0, 14.0), gap: 10.0, ..Style::default() },
+            None,
+            Sense::NONE,
+            CursorIcon::Default,
+            false,
+            Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(12.0), bg, 1.0, line))),
+        );
+        f(ui);
+        ui.end();
+    });
+}
+
+/// One numbered step inside a guide card.
+fn step(ui: &mut Ui, n: usize, text: &str) {
+    let muted = ui.color(Token::TextMuted);
+    let sec = ui.color(Token::TextSecondary);
+    ui.row().fill_width().gap(10).align(Align::Start).show(|ui| {
+        ui.column().width(18.0).show(|ui| kit::text(ui, format!("{n}."), TextRole::BodyStrong, Some(12.5), muted));
+        kit::wrap_text(ui, text, 12.5, sec);
+    });
+}
+
+/// A copyable mono snippet inside a guide card.
+fn snippet(
+    ui: &mut Ui,
+    id: &'static str,
+    title: &str,
+    code: &str,
+    copied: Option<(&'static str, f64)>,
+    out: &mut Option<(&'static str, String)>,
+) {
+    let fg = ui.color(Token::Foreground);
+    let line = ui.color(Token::BorderSubtle);
+    let surface = ui.color(Token::Surface);
+    let sec = ui.color(Token::TextSecondary);
+    let is_done = kit::is_copied(ui, copied, id);
+    ui.column().fill_width().gap(6).show(|ui| {
+        ui.row().fill_width().align(Align::Center).gap(8).show(|ui| {
+            kit::text(ui, title, TextRole::BodyStrong, Some(12.5), fg);
+            ui.spacer();
+            ui.scope(id, |ui| {
+                if kit::key_chip_copied(ui, "", "copy", false, is_done) {
+                    *out = Some((id, code.to_owned()));
+                }
+            });
+        });
+        ui.begin(
+            Style { width: Size::FILL, pad: Sides::xy(12.0, 9.0), ..Style::default() },
+            None,
+            Sense::NONE,
+            CursorIcon::Default,
+            false,
+            Some(Box::new(move |cx, r| cx.painter.rrect(r, Corners::all(8.0), surface, 1.0, line))),
+        );
+        let mut st = ui.text_style(TextRole::Mono);
+        st.size = 11.5;
+        st.line_height = 18.0;
+        ui.text_leaf(code.to_owned(), st, sec, true, false, Style { width: Size::FILL, ..Style::default() });
+        ui.end();
+    });
 }
 
 /// A round accent swatch; a ring around the selected one. Returns true when clicked.
@@ -82,7 +159,16 @@ pub fn view(ui: &mut Ui, app: &mut App) {
         let id = ui.scroll_id("settings");
         ui.scroll_to(id, y);
     }
+
     let before = app.settings.clone();
+    let mut tab = app.open().map(|o| o.prefs.tab).unwrap_or_default();
+    let tab_before = tab;
+    let guides: HashSet<&'static str> = app.open().map(|o| o.prefs.guides.clone()).unwrap_or_default();
+    let copied = app.open().and_then(|o| o.prefs.copied);
+    let mut toggle_guide: Option<&'static str> = None;
+    let mut copy_snippet: Option<(&'static str, String)> = None;
+    let mut jump_to: Option<Section> = None;
+
     let mut change = false;
     let mut choose_dir = false;
     let mut check_now = false;
@@ -92,6 +178,7 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let browsers_error = app.browsers.error.clone();
     let narrow = app.narrow;
     let backup_dir = app.backup_dir();
+    let ssh_socket = app.paths.ssh.join("wardlight.sock");
     let sensor = biometric::kind();
     let kdf = app.open().map(|o| o.session.kdf());
     let update_available = matches!(app.updater.status, Status::Available(_));
@@ -107,234 +194,392 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let quick_error = app.quick_error.clone();
     let at_login = crate::desktop::login_item();
     let mut set_login: Option<bool> = None;
-    let browsers: Vec<BrowserRow> = Browser::ALL.into_iter().filter(|b| b.installed()).map(|b| BrowserRow::of(app, b)).collect();
+    let browsers: Vec<BrowserRow> = Browser::ALL.into_iter().map(|b| BrowserRow::of(app, b)).collect();
     let mut browser_do: Option<(Browser, BrowserDo)> = None;
+
     let s = &mut app.settings;
-    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 28.0, bottom: 30.0 };
+    let pad = Sides { left: if narrow { 16.0 } else { 40.0 }, right: if narrow { 16.0 } else { 40.0 }, top: 28.0, bottom: 36.0 };
+
     kit::panel(ui, |ui| {
         ui.scroll("settings").show(|ui| {
             kit::panel_column(ui, 760.0, pad, |ui| {
                 let (fg, muted) = (ui.color(Token::Foreground), ui.color(Token::TextMuted));
                 kit::text(ui, "Settings", TextRole::Heading1, None, fg);
-                kit::small(ui, "Kept next to the vault. Nothing here is secret.", 12.0, muted);
-
-                section(ui, "appearance");
-                kit::kv_row(ui, "theme", |ui| {
-                    kit::segmented(ui, &mut s.theme, &[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")]);
-                }, |_| {});
-                kit::kv_row(ui, "look", |ui| {
+                kit::small(ui, "Kept next to the vault. Nothing here is secret.", 12.5, muted);
+                ui.row().pad(Sides { left: 0.0, right: 0.0, top: 18.0, bottom: 4.0 }).show(|ui| {
                     kit::segmented(
                         ui,
-                        &mut s.look,
-                        &[(LookPref::Native, "Native"), (LookPref::Lumen, "Lumen"), (LookPref::Mac, "macOS"), (LookPref::Windows, "Windows"), (LookPref::Gnome, "GNOME")],
+                        &mut tab,
+                        &[
+                            (SettingsTab::General, "General"),
+                            (SettingsTab::Security, "Security"),
+                            (SettingsTab::Integrations, "Extensions & Apps"),
+                            (SettingsTab::Backups, "Backups & Updates"),
+                        ],
                     );
-                }, |_| {});
-                kit::kv_row(ui, "accent", |ui| {
-                    ui.row().gap(4).align(Align::Center).show(|ui| {
-                        let swatches = [
-                            (AccentPref::Ward, 0xFFB547, "Light"),
-                            (AccentPref::Blue, 0x3B82F6, "Blue"),
-                            (AccentPref::Violet, 0x8B5CF6, "Violet"),
-                            (AccentPref::Green, 0x22C55E, "Green"),
-                            (AccentPref::Amber, 0xF59E0B, "Amber"),
-                            (AccentPref::Rose, 0xF43F5E, "Rose"),
-                        ];
-                        let mut name = "";
-                        for (pref, hex, n) in swatches {
-                            if pref == s.accent {
-                                name = n;
-                            }
-                            if swatch(ui, n, Color::hex(hex), pref == s.accent) {
-                                s.accent = pref;
-                            }
-                        }
-                        let muted = ui.color(Token::TextMuted);
-                        ui.row().pad(Sides { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }).show(|ui| kit::small(ui, name, 11.0, muted));
-                    });
-                }, |_| {});
-                kit::kv_row(ui, "translucency", |ui| {
-                    let hint = if cfg!(target_os = "linux") {
-                        "The desktop shows through the sidebar and lists. Needs a compositor; blur where it supports it."
-                    } else {
-                        "The desktop shows through the sidebar and lists, blurred. Detail panels stay solid."
-                    };
-                    label(ui, "Translucent window", Some(hint));
-                }, |ui| {
-                    ui.switch("", &mut s.translucent);
-                });
-                kit::kv_row(ui, "key hints", |ui| {
-                    label(ui, "Show single-key shortcuts next to actions", Some("Copy C, Show R, Copy code T"));
-                }, |ui| {
-                    ui.switch("", &mut s.key_hints);
                 });
 
-                section(ui, "security");
-                kit::kv_row(ui, "auto-lock", |ui| {
-                    kit::segmented(ui, &mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "Never")]);
-                }, |_| {});
-                kit::kv_row(ui, "on sleep", |ui| label(ui, "Lock when the computer sleeps", None), |ui| {
-                    ui.switch("", &mut s.lock_on_sleep);
-                });
-                kit::kv_row(ui, "clipboard", |ui| {
-                    kit::segmented(ui, &mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "Never")]);
-                    let muted = ui.color(Token::TextMuted);
-                    kit::small(ui, "Only if it still holds what Wardlight copied", 11.5, muted);
-                }, |_| {});
-                let store_name = if cfg!(target_os = "macos") {
-                    "the macOS Keychain"
-                } else if cfg!(target_os = "windows") {
-                    "Windows Credential Manager"
-                } else {
-                    "the Secret Service keyring"
-                };
-                kit::kv_row(ui, "this device", |ui| {
-                    label(
-                        ui,
-                        &format!("Remember the vault key in {store_name}"),
-                        Some(if demo { "Off for the demo vault." } else { "Unlock without typing. Your master password itself is never stored." }),
-                    );
-                }, |ui| {
-                    let mut on = s.remember_device;
-                    if !demo && ui.switch("", &mut on).changed() {
-                        remember = Some(on);
+                match tab {
+                    SettingsTab::General => {
+                        section(ui, "appearance", None);
+                        kit::kv_row(ui, "theme", |ui| {
+                            kit::segmented(ui, &mut s.theme, &[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")]);
+                        }, |_| {});
+                        kit::kv_row(ui, "look", |ui| {
+                            kit::segmented(
+                                ui,
+                                &mut s.look,
+                                &[(LookPref::Native, "Native"), (LookPref::Lumen, "Lumen"), (LookPref::Mac, "macOS"), (LookPref::Windows, "Windows"), (LookPref::Gnome, "GNOME")],
+                            );
+                        }, |_| {});
+                        kit::kv_row(ui, "accent", |ui| {
+                            ui.row().gap(4).align(Align::Center).show(|ui| {
+                                let swatches = [
+                                    (AccentPref::Ward, 0xFFB547, "Light"),
+                                    (AccentPref::Blue, 0x3B82F6, "Blue"),
+                                    (AccentPref::Violet, 0x8B5CF6, "Violet"),
+                                    (AccentPref::Green, 0x22C55E, "Green"),
+                                    (AccentPref::Amber, 0xF59E0B, "Amber"),
+                                    (AccentPref::Rose, 0xF43F5E, "Rose"),
+                                ];
+                                let mut name = "";
+                                for (pref, hex, n) in swatches {
+                                    if pref == s.accent {
+                                        name = n;
+                                    }
+                                    if swatch(ui, n, Color::hex(hex), pref == s.accent) {
+                                        s.accent = pref;
+                                    }
+                                }
+                                let muted = ui.color(Token::TextMuted);
+                                ui.row().pad(Sides { left: 6.0, right: 0.0, top: 0.0, bottom: 0.0 }).show(|ui| kit::small(ui, name, 12.5, muted));
+                            });
+                        }, |_| {});
+                        kit::kv_row(ui, "translucency", |ui| {
+                            let hint = if cfg!(target_os = "linux") {
+                                "The desktop shows through the sidebar and lists. Needs a compositor; blur where it supports it."
+                            } else {
+                                "The desktop shows through the sidebar and lists, blurred. Detail panels stay solid."
+                            };
+                            label(ui, "Translucent window", Some(hint));
+                        }, |ui| {
+                            ui.switch("", &mut s.translucent);
+                        });
+                        kit::kv_row(ui, "key hints", |ui| {
+                            label(ui, "Show single-key shortcuts next to actions", Some("Copy C, Show R, Copy code T"));
+                        }, |ui| {
+                            ui.switch("", &mut s.key_hints);
+                        });
+
+                        let terminals = Terminal::installed();
+                        if terminals.len() > 1 || crate::desktop::STAYS {
+                            section(ui, "desktop", None);
+                            if terminals.len() > 1 {
+                                kit::kv_row(ui, "terminal", |ui| {
+                                    let mut opts = vec![(TerminalPref::Auto, "Automatic")];
+                                    for t in &terminals {
+                                        opts.push(match t {
+                                            Terminal::Ghostty => (TerminalPref::Ghostty, "Ghostty"),
+                                            Terminal::ITerm => (TerminalPref::ITerm, "iTerm"),
+                                            _ => (TerminalPref::Apple, "Terminal"),
+                                        });
+                                    }
+                                    kit::segmented(ui, &mut s.terminal, &opts);
+                                    if s.terminal == TerminalPref::Auto {
+                                        let muted = ui.color(Token::TextMuted);
+                                        kit::small(ui, format!("Opens {}", terminals[0].name()), 12.5, muted);
+                                    }
+                                }, |_| {});
+                            }
+                            if crate::desktop::STAYS {
+                                kit::kv_row(ui, "at login", |ui| {
+                                    label(ui, "Open Wardlight when you log in", Some("Runs in the menu bar, locked, so ssh and browsers can always reach it."));
+                                }, |ui| {
+                                    let mut on = at_login;
+                                    if !demo && ui.switch("", &mut on).changed() {
+                                        set_login = Some(on);
+                                    }
+                                });
+                            }
+                        }
                     }
-                });
-                // Shown when the device has a sensor, or to turn it off if
-                // it was on and the sensor went away.
-                if let Some(kind) = sensor.or(s.biometric.then_some(biometric::Kind::Fingerprint)) {
-                    let gated = s.remember_device && !demo;
-                    kit::kv_row(ui, "fingerprint", |ui| {
-                        let hint = if demo {
-                            "Off for the demo vault."
-                        } else if !gated {
-                            "Turn on “this device” first: the key it unlocks is the one kept there."
-                        } else if sensor.is_none() {
-                            "No sensor right now. The lock screen asks for your master password instead."
+
+                    SettingsTab::Security => {
+                        section(ui, "locking & clipboard", None);
+                        kit::kv_row(ui, "auto-lock", |ui| {
+                            kit::segmented(ui, &mut s.auto_lock_min, &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "Never")]);
+                        }, |_| {});
+                        kit::kv_row(ui, "on sleep", |ui| label(ui, "Lock when the computer sleeps", None), |ui| {
+                            ui.switch("", &mut s.lock_on_sleep);
+                        });
+                        kit::kv_row(ui, "clipboard", |ui| {
+                            kit::segmented(ui, &mut s.clipboard_clear_s, &[(15, "15 s"), (30, "30 s"), (60, "60 s"), (0, "Never")]);
+                            let muted = ui.color(Token::TextMuted);
+                            kit::small(ui, "Only if it still holds what Wardlight copied", 12.5, muted);
+                        }, |_| {});
+
+                        section(ui, "unlock", None);
+                        let store_name = if cfg!(target_os = "macos") {
+                            "the macOS Keychain"
+                        } else if cfg!(target_os = "windows") {
+                            "Windows Credential Manager"
                         } else {
-                            "Replaces the keychain button on the lock screen. Your master password always works."
+                            "the Secret Service keyring"
                         };
-                        label(ui, &kind.unlock_phrase(), Some(hint));
-                    }, |ui| {
-                        let mut on = s.biometric && gated;
-                        if ui.switch("", &mut on).disabled(!gated).changed() {
-                            s.biometric = on;
-                        }
-                    });
-                }
-                kit::kv_row(ui, "master password", |ui| {
-                    let text = kdf.map(|k| format!("Argon2id, {} MiB, {} passes", k.m_cost_kib / 1024, k.t_cost)).unwrap_or_default();
-                    kit::small(ui, text, 12.5, muted);
-                }, |ui| {
-                    if kit::key_chip(ui, "", "change…", false) {
-                        change = true;
-                    }
-                });
-
-                section(ui, "SSH");
-                let restart = s.ssh_agent != agent_on;
-                kit::kv_row(ui, "agent", |ui| {
-                    let hint = match &agent_error {
-                        Some(e) => capital_error(e),
-                        None if restart => "Takes effect the next time Wardlight opens.".to_owned(),
-                        None => "ssh and git use the keys in your vault, and each app asks first. No key files.".into(),
-                    };
-                    label(ui, "Use vault keys with ssh", Some(&hint));
-                }, |ui| {
-                    ui.switch("", &mut s.ssh_agent);
-                });
-                let terminals = Terminal::installed();
-                if terminals.len() > 1 {
-                    kit::kv_row(ui, "terminal", |ui| {
-                        let mut opts = vec![(TerminalPref::Auto, "Automatic")];
-                        for t in &terminals {
-                            opts.push(match t {
-                                Terminal::Ghostty => (TerminalPref::Ghostty, "Ghostty"),
-                                Terminal::ITerm => (TerminalPref::ITerm, "iTerm"),
-                                _ => (TerminalPref::Apple, "Terminal"),
+                        kit::kv_row(ui, "this device", |ui| {
+                            label(
+                                ui,
+                                &format!("Remember the vault key in {store_name}"),
+                                Some(if demo { "Off for the demo vault." } else { "Unlock without typing. Your master password itself is never stored." }),
+                            );
+                        }, |ui| {
+                            let mut on = s.remember_device;
+                            if !demo && ui.switch("", &mut on).changed() {
+                                remember = Some(on);
+                            }
+                        });
+                        // Shown when the device has a sensor, or to turn it off if
+                        // it was on and the sensor went away.
+                        if let Some(kind) = sensor.or(s.biometric.then_some(biometric::Kind::Fingerprint)) {
+                            let gated = s.remember_device && !demo;
+                            kit::kv_row(ui, "fingerprint", |ui| {
+                                let hint = if demo {
+                                    "Off for the demo vault."
+                                } else if !gated {
+                                    "Turn on “this device” first: the key it unlocks is the one kept there."
+                                } else if sensor.is_none() {
+                                    "No sensor right now. The lock screen asks for your master password instead."
+                                } else {
+                                    "Replaces the keychain button on the lock screen. Your master password always works."
+                                };
+                                label(ui, &kind.unlock_phrase(), Some(hint));
+                            }, |ui| {
+                                let mut on = s.biometric && gated;
+                                if ui.switch("", &mut on).disabled(!gated).changed() {
+                                    s.biometric = on;
+                                }
                             });
                         }
-                        kit::segmented(ui, &mut s.terminal, &opts);
-                        if s.terminal == TerminalPref::Auto {
-                            let muted = ui.color(Token::TextMuted);
-                            kit::small(ui, format!("Opens {}", terminals[0].name()), 12.5, muted);
+                        kit::kv_row(ui, "master password", |ui| {
+                            let text = kdf.map(|k| format!("Argon2id, {} MiB, {} passes", k.m_cost_kib / 1024, k.t_cost)).unwrap_or_default();
+                            kit::small(ui, text, 12.5, muted);
+                        }, |ui| {
+                            if kit::key_chip(ui, "", "change…", false) {
+                                change = true;
+                            }
+                        });
+                    }
+
+                    SettingsTab::Integrations => {
+                        section(
+                            ui,
+                            "browser extensions",
+                            Some("Fill logins and one-time codes on sign-in pages. The extension never holds your vault — one login crosses only when you click the lantern or press Return."),
+                        );
+                        if cfg!(target_os = "macos") {
+                            if let Some(e) = &browsers_error {
+                                kit::note(ui, "triangle-alert", capital_error(e), true);
+                            }
+                            for b in &browsers {
+                                let key = browser_guide_key(b.browser);
+                                let auto_open = b.set_up && (b.link.is_none() || (b.old && b.browser == Browser::Zen));
+                                let open = guides.contains(key) || auto_open;
+                                let (act, want_toggle) = browser_row(ui, b, demo, open, auto_open);
+                                if let Some(d) = act {
+                                    browser_do = Some((b.browser, d));
+                                }
+                                if want_toggle {
+                                    toggle_guide = Some(key);
+                                }
+                                if open {
+                                    browser_guide(ui, b, copied, &mut copy_snippet);
+                                }
+                            }
+                        } else {
+                            kit::kv_row(ui, "browsers", |ui| {
+                                label(ui, "Ardia, Zen and Chrome", Some("Browser autofill is available on macOS for now."));
+                            }, |_| {});
                         }
-                    }, |_| {});
+
+                        if crate::desktop::STAYS {
+                            section(
+                                ui,
+                                "quick access",
+                                Some("Call up Wardlight over any app. Over a connected browser, the site in front comes first and Return fills it; anywhere else, type a few letters and Return copies the password or connects to a server."),
+                            );
+                            kit::kv_row(ui, "shortcut", |ui| {
+                                kit::segmented(ui, &mut s.quick_key, &[(QuickKey::ShiftCmdSpace, "⇧⌘ Space"), (QuickKey::OptSpace, "⌥ Space"), (QuickKey::Off, "Off")]);
+                                if let Some(e) = &quick_error {
+                                    let danger = ui.color(Token::Danger);
+                                    kit::small(ui, e.as_str(), 12.5, danger);
+                                }
+                            }, |_| {});
+                        }
+
+                        section(
+                            ui,
+                            "SSH & Git",
+                            Some("Serve vault keys to ssh, scp and git without private key files on disk. Each app asks once before signing."),
+                        );
+                        if cfg!(unix) {
+                            let restart = s.ssh_agent != agent_on;
+                            kit::kv_row(ui, "SSH agent", |ui| {
+                                if agent_error.is_none() && !restart && agent_on {
+                                    let lit = kit::lit_text(ui);
+                                    ui.row().gap(9).align(Align::Center).show(|ui| {
+                                        kit::dot(ui, kit::Dot::Lit);
+                                        kit::text(ui, "Listening", TextRole::BodyStrong, Some(14.0), lit);
+                                    });
+                                    kit::wrap_text(ui, "Ready for ssh and git. Keep Wardlight running in the menu bar.", 12.5, muted);
+                                } else {
+                                    let hint = match &agent_error {
+                                        Some(e) => capital_error(e),
+                                        None if restart => "Takes effect the next time Wardlight opens.".to_owned(),
+                                        None => "Turn on to let ssh and git sign with keys from your vault.".into(),
+                                    };
+                                    label(ui, "Use vault keys with ssh", Some(&hint));
+                                }
+                            }, |ui| {
+                                ui.switch("", &mut s.ssh_agent);
+                            });
+
+                            let ssh_open = guides.contains("ssh");
+                            let sock_display = tilde(&ssh_socket);
+                            let sock_copied = kit::is_copied(ui, copied, "ssh-sock");
+                            kit::kv_row(ui, "socket", |ui| {
+                                kit::code_wrap(ui, sock_display.clone(), 13.0, fg);
+                            }, |ui| {
+                                ui.scope("ssh-sock", |ui| {
+                                    if kit::key_chip_copied(ui, "", "copy", false, sock_copied) {
+                                        copy_snippet = Some(("ssh-sock", sock_display.clone()));
+                                    }
+                                });
+                                ui.scope("ssh-guide", |ui| {
+                                    if kit::key_chip(ui, "", if ssh_open { "hide steps" } else { "how to use" }, false) {
+                                        toggle_guide = Some("ssh");
+                                    }
+                                });
+                            });
+                            if ssh_open {
+                                ssh_guide(ui, &sock_display, copied, &mut copy_snippet, &mut jump_to);
+                            }
+                        } else {
+                            kit::kv_row(ui, "SSH agent", |ui| {
+                                label(ui, "macOS and Linux", Some("The SSH agent isn't available on Windows yet. You can still manage keys and write ~/.ssh/config from Servers."));
+                            }, |_| {});
+                        }
+
+                        section(
+                            ui,
+                            "import & CLI",
+                            Some("Bring logins and servers from browsers, password managers or ~/.ssh/config."),
+                        );
+                        let import_open = guides.contains("import");
+                        kit::kv_row(ui, "from apps", |ui| {
+                            label(
+                                ui,
+                                "Zen, Firefox, Chrome, Safari, 1Password, Bitwarden or SSH config",
+                                Some("Drop any CSV, Bitwarden JSON or SSH config file onto Wardlight's window to preview and merge."),
+                            );
+                        }, |ui| {
+                            ui.scope("go-backups-import", |ui| {
+                                if kit::key_chip(ui, "", "open backups", false) {
+                                    jump_to = Some(Section::Backups);
+                                }
+                            });
+                            ui.scope("import-guide", |ui| {
+                                if kit::key_chip(ui, "", if import_open { "hide steps" } else { "CLI & steps" }, false) {
+                                    toggle_guide = Some("import");
+                                }
+                            });
+                        });
+                        if import_open {
+                            import_guide(ui, copied, &mut copy_snippet);
+                        }
+                    }
+
+                    SettingsTab::Backups => {
+                        section(ui, "scheduled backups", None);
+                        kit::kv_row(ui, "schedule", |ui| {
+                            let mut mode: u8 = if !s.backup.enabled { 0 } else if s.backup.every_hours >= 168 { 2 } else { 1 };
+                            if kit::segmented(ui, &mut mode, &[(0, "Off"), (1, "Daily"), (2, "Weekly")]) {
+                                s.backup.enabled = mode > 0;
+                                s.backup.every_hours = if mode == 2 { 168 } else { 24 };
+                            }
+                        }, |_| {});
+                        kit::kv_row(ui, "folder", |ui| kit::code_wrap(ui, tilde(&backup_dir), 13.0, fg), |ui| {
+                            if kit::key_chip(ui, "", "choose…", false) {
+                                choose_dir = true;
+                            }
+                        });
+                        kit::kv_row(ui, "keep", |ui| {
+                            kit::segmented(ui, &mut s.backup.keep, &[(5, "5"), (10, "10"), (30, "30")]);
+                        }, |_| {});
+                        kit::kv_row(ui, "history", |ui| {
+                            label(ui, "Manual exports, imports and backup timeline", None);
+                        }, |ui| {
+                            if kit::key_chip(ui, "", "open backups", false) {
+                                jump_to = Some(Section::Backups);
+                            }
+                        });
+
+                        section(ui, "updates", None);
+                        kit::kv_row(ui, "version", |ui| {
+                            ui.row().gap(10).align(Align::Center).show(|ui| {
+                                kit::small(ui, format!("Wardlight {CURRENT}"), 13.0, fg);
+                                if !update_line.is_empty() {
+                                    kit::small(ui, update_line.clone(), 12.5, if update_available { kit::core(ui) } else { muted });
+                                }
+                            });
+                        }, |ui| {
+                            if update_available {
+                                if kit::key_chip(ui, "", "install…", true) {
+                                    open_update = true;
+                                }
+                            } else if kit::key_chip(ui, "", "check now", false) {
+                                check_now = true;
+                            }
+                        });
+                        kit::kv_row(ui, "automatically", |ui| {
+                            label(ui, "Check GitHub for new releases", Some("After launch and every six hours. Only asks api.github.com for the latest release."));
+                        }, |ui| {
+                            ui.switch("", &mut s.check_updates);
+                        });
+                    }
                 }
-
-                if crate::desktop::STAYS {
-                    section(ui, "everywhere");
-                    kit::kv_row(ui, "quick access", |ui| {
-                        kit::segmented(ui, &mut s.quick_key, &[(QuickKey::ShiftCmdSpace, "⇧⌘ Space"), (QuickKey::OptSpace, "⌥ Space"), (QuickKey::Off, "Off")]);
-                        let (c, text) = match &quick_error {
-                            Some(e) => (ui.color(Token::Danger), e.as_str()),
-                            None => (ui.color(Token::TextMuted), "Find a login or connect to a server from any app."),
-                        };
-                        kit::small(ui, text, 12.5, c);
-                    }, |_| {});
-                    kit::kv_row(ui, "at login", |ui| {
-                        label(ui, "Open Wardlight when you log in", Some("It waits in the menu bar, locked, so ssh can always ask for a key."));
-                    }, |ui| {
-                        let mut on = at_login;
-                        if !demo && ui.switch("", &mut on).changed() {
-                            set_login = Some(on);
-                        }
-                    });
-                }
-
-                if !browsers.is_empty() {
-                    section(ui, "browsers");
-                    if let Some(e) = &browsers_error {
-                        kit::note(ui, "triangle-alert", capital_error(e), true);
-                    }
-                    for b in &browsers {
-                        if let Some(d) = browser_row(ui, b, demo) {
-                            browser_do = Some((b.browser, d));
-                        }
-                    }
-                }
-
-                section(ui, "backups");
-                kit::kv_row(ui, "schedule", |ui| {
-                    let mut mode: u8 = if !s.backup.enabled { 0 } else if s.backup.every_hours >= 168 { 2 } else { 1 };
-                    if kit::segmented(ui, &mut mode, &[(0, "Off"), (1, "Daily"), (2, "Weekly")]) {
-                        s.backup.enabled = mode > 0;
-                        s.backup.every_hours = if mode == 2 { 168 } else { 24 };
-                    }
-                }, |_| {});
-                kit::kv_row(ui, "folder", |ui| kit::code_wrap(ui, tilde(&backup_dir), 13.0, fg), |ui| {
-                    if kit::key_chip(ui, "", "choose…", false) {
-                        choose_dir = true;
-                    }
-                });
-                kit::kv_row(ui, "keep", |ui| {
-                    kit::segmented(ui, &mut s.backup.keep, &[(5, "5"), (10, "10"), (30, "30")]);
-                }, |_| {});
-
-                section(ui, "updates");
-                kit::kv_row(ui, "version", |ui| {
-                    ui.row().gap(10).align(Align::Center).show(|ui| {
-                        kit::small(ui, format!("Wardlight {CURRENT}"), 13.0, fg);
-                        if !update_line.is_empty() {
-                            kit::small(ui, update_line.clone(), 11.5, if update_available { kit::core(ui) } else { muted });
-                        }
-                    });
-                }, |ui| {
-                    if update_available {
-                        if kit::key_chip(ui, "", "install…", true) {
-                            open_update = true;
-                        }
-                    } else if kit::key_chip(ui, "", "check now", false) {
-                        check_now = true;
-                    }
-                });
-                kit::kv_row(ui, "automatically", |ui| {
-                    label(ui, "Check GitHub for new releases", Some("After launch and every six hours. Only asks api.github.com for the latest release."));
-                }, |ui| {
-                    ui.switch("", &mut s.check_updates);
-                });
             });
         });
     });
+
+    if tab != tab_before {
+        let id = ui.scroll_id("settings");
+        ui.scroll_to(id, 0.0);
+        if let Some(o) = app.open_mut() {
+            o.prefs.tab = tab;
+        }
+    }
+    if let Some(key) = toggle_guide
+        && let Some(o) = app.open_mut()
+        && !o.prefs.guides.remove(key)
+    {
+        o.prefs.guides.insert(key);
+    }
+    if let Some((key, value)) = copy_snippet {
+        match app.copy_plain(&value) {
+            Ok(()) => {
+                if let Some(o) = app.open_mut() {
+                    o.prefs.copied = Some((key, ui.time()));
+                }
+            }
+            Err(e) => ui.toast(Toast::new("Couldn't copy").description(e).danger()),
+        }
+    }
+    if let Some(sec) = jump_to
+        && let Some(o) = app.open_mut()
+    {
+        o.section = sec;
+    }
+
     if app.settings != before {
         app.save_settings();
         // Touch ID on or off changes where the key is kept.
@@ -381,21 +626,42 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     change_dialog(ui, app);
 }
 
+fn browser_guide_key(b: Browser) -> &'static str {
+    match b {
+        Browser::Ardia => "ardia",
+        Browser::Zen => "zen",
+        Browser::Chrome => "chrome",
+    }
+}
+
+fn browser_copy_key(b: Browser) -> &'static str {
+    match b {
+        Browser::Ardia => "ext-ardia",
+        Browser::Zen => "ext-zen",
+        Browser::Chrome => "ext-chrome",
+    }
+}
+
 struct BrowserRow {
     browser: Browser,
+    installed: bool,
     /// Pointed at Wardlight.
     set_up: bool,
     /// Connected, and whether it was allowed.
     link: Option<bool>,
     old: bool,
+    /// Folder (Ardia/Chrome) or `.xpi` file (Zen) once written.
+    ext_path: Option<PathBuf>,
 }
 
 impl BrowserRow {
     fn of(app: &App, browser: Browser) -> Self {
         let link = app.browsers.state(browser);
+        let installed = browser.installed();
         // The demo has nothing set up, whoever is connected.
         let set_up = browser.is_set_up(&app.paths.home) || app.demo && link.is_some();
-        Self { browser, set_up, link, old: app.browsers.is_old(browser) }
+        let ext_path = app.paths.browsers.parent().map(|d| browser.extension(d)).filter(|p| p.exists());
+        Self { browser, installed, set_up, link, old: app.browsers.is_old(browser), ext_path }
     }
 }
 
@@ -406,20 +672,20 @@ pub enum BrowserDo {
     Off,
 }
 
-fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool) -> Option<BrowserDo> {
+fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool, guide_open: bool, auto_open: bool) -> (Option<BrowserDo>, bool) {
     let name = b.browser.name();
     let mut act = None;
-    let steps = match b.browser {
-        Browser::Ardia => "In Ardia, open Settings › Profiles › Extensions, choose Load Unpacked Extension, and drag in the folder.",
-        Browser::Chrome => "In Chrome, open chrome://extensions, turn on Developer mode, press Load unpacked, and drag in the folder.",
-        Browser::Zen => "In Zen, set xpinstall.signatures.required to false in about:config. Then open about:addons, press the gear, choose Install Add-on From File, and drag in the file.",
-    };
-    let (title, hint) = match (b.set_up, b.link) {
-        (true, Some(true)) if b.old && b.browser == Browser::Zen => ("Connected, with an older extension".to_owned(), "Install the new one over it: about:addons, the gear, Install Add-on From File."),
-        (true, Some(true)) => (String::new(), ""),
-        (true, Some(false)) => (format!("{name} is asking to fill logins"), ""),
-        (true, None) => ("Waiting for its extension".into(), steps),
-        (false, _) => (format!("Fill logins in {name}"), if demo { "Off for the demo vault." } else { "" }),
+    let mut toggle = false;
+    let (title, hint) = if !b.installed && !b.set_up {
+        ("Not installed".to_owned(), "Install the browser to connect Wardlight.")
+    } else {
+        match (b.set_up, b.link) {
+            (true, Some(true)) if b.old && b.browser == Browser::Zen => ("Connected, with an older extension".to_owned(), "Install the new .xpi file over the old one in about:addons."),
+            (true, Some(true)) => (String::new(), ""),
+            (true, Some(false)) => (format!("{name} is asking to fill logins"), "Allow it once so it can ask Wardlight for the site in front."),
+            (true, None) => ("Waiting for its extension".into(), "Follow the steps below to load the extension, then allow it."),
+            (false, _) => (format!("Fill logins in {name}"), if demo { "Off for the demo vault." } else { "Writes the helper and extension files on this Mac." }),
+        }
     };
     kit::kv_row(ui, name, |ui| {
         if b.set_up && b.link == Some(true) && title.is_empty() {
@@ -432,27 +698,149 @@ fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool) -> Option<BrowserDo> {
             label(ui, &title, (!hint.is_empty()).then_some(hint));
         }
     }, |ui| {
-        ui.scope(name, |ui| match (b.set_up, b.link) {
-            (false, _) if demo => {}
-            (false, _) => {
-                if kit::key_chip(ui, "", "set up", false) {
-                    act = Some(BrowserDo::SetUp);
+        ui.scope(name, |ui| {
+            if !b.installed && !b.set_up {
+                if kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
+                    toggle = true;
                 }
+                return;
             }
-            (true, link) => {
-                if link == Some(false) && kit::key_chip(ui, "", "allow…", true) {
-                    act = Some(BrowserDo::Allow);
+            match (b.set_up, b.link) {
+                (false, _) => {
+                    if !demo && kit::key_chip(ui, "", "set up", false) {
+                        act = Some(BrowserDo::SetUp);
+                    }
+                    if kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
+                        toggle = true;
+                    }
                 }
-                if (link.is_none() || b.old) && kit::key_chip(ui, "", if b.browser == Browser::Zen { "show file" } else { "show folder" }, link.is_none()) {
-                    act = Some(BrowserDo::Show);
-                }
-                if kit::key_chip(ui, "", "turn off", false) {
-                    act = Some(BrowserDo::Off);
+                (true, link) => {
+                    if link == Some(false) && kit::key_chip(ui, "", "allow…", true) {
+                        act = Some(BrowserDo::Allow);
+                    }
+                    if b.ext_path.is_some()
+                        && kit::key_chip(ui, "", if b.browser == Browser::Zen { "show file" } else { "show folder" }, link.is_none())
+                    {
+                        act = Some(BrowserDo::Show);
+                    }
+                    if !auto_open && kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
+                        toggle = true;
+                    }
+                    if kit::key_chip(ui, "", "turn off", false) {
+                        act = Some(BrowserDo::Off);
+                    }
                 }
             }
         });
     });
-    act
+    (act, toggle)
+}
+
+fn browser_guide(ui: &mut Ui, b: &BrowserRow, copied: Option<(&'static str, f64)>, copy_snippet: &mut Option<(&'static str, String)>) {
+    guide_box(ui, |ui| {
+        match b.browser {
+            Browser::Ardia => {
+                step(ui, 1, "Click Set up above. Wardlight writes the browser helper and reveals the Wardlight extension folder.");
+                step(ui, 2, "In Ardia, open Settings › Profiles › Extensions, choose Load Unpacked Extension…, and select that folder. Repeat once for each Ardia profile you use.");
+                step(ui, 3, "Allow Ardia when Wardlight asks, then reload any sign-in pages that were already open.");
+            }
+            Browser::Zen => {
+                step(ui, 1, "In Zen, open about:config, search for xpinstall.signatures.required, and set it to false.");
+                step(ui, 2, "Click Set up above. Wardlight writes the browser helper and reveals Wardlight for Zen.xpi.");
+                step(ui, 3, "Open about:addons, press the gear icon → Install Add-on From File…, and pick that .xpi file.");
+                step(ui, 4, "Allow Zen when Wardlight asks, then reload any sign-in pages that were already open.");
+            }
+            Browser::Chrome => {
+                step(ui, 1, "Click Set up above. Wardlight writes the browser helper and reveals the Wardlight extension folder.");
+                step(ui, 2, "In Chrome, open chrome://extensions, turn on Developer mode, click Load unpacked, and select that folder.");
+                step(ui, 3, "Allow Chrome when Wardlight asks, then reload any sign-in pages that were already open.");
+            }
+        }
+        if let Some(ext) = &b.ext_path {
+            let shown = tilde(ext);
+            let title = if b.browser == Browser::Zen { "Extension file (press ⇧⌘G in the file picker to paste)" } else { "Extension folder (press ⇧⌘G in the file picker to paste)" };
+            snippet(ui, browser_copy_key(b.browser), title, &shown, copied, copy_snippet);
+        }
+    });
+}
+
+fn guide_divider(ui: &mut Ui) {
+    let line = ui.color(Token::BorderSubtle);
+    ui.row().fill_width().pad(Sides::xy(0.0, 2.0)).show(|ui| {
+        ui.leaf(
+            Style { width: Size::FILL, ..Style::default() },
+            vec2(0.0, 1.0),
+            None,
+            Sense::NONE,
+            CursorIcon::Default,
+            Some(Box::new(move |cx, r| cx.painter.rect(r, line))),
+        );
+    });
+}
+
+fn ssh_guide(
+    ui: &mut Ui,
+    sock_display: &str,
+    copied: Option<(&'static str, f64)>,
+    copy_snippet: &mut Option<(&'static str, String)>,
+    jump_to: &mut Option<Section>,
+) {
+    let fg = ui.color(Token::Foreground);
+    let muted = ui.color(Token::TextMuted);
+    guide_box(ui, |ui| {
+        ui.row().fill_width().align(Align::Center).gap(8).show(|ui| {
+            ui.column().fill_width().gap(2).show(|ui| {
+                kit::text(ui, "Servers in Wardlight (automatic)", TextRole::BodyStrong, Some(13.0), fg);
+                kit::wrap_text(ui, "Link a vault key to a server on Servers, then run Write SSH config. Wardlight maintains ~/.ssh/config and the .pub files automatically.", 12.5, muted);
+            });
+            ui.scope("ssh-go-servers", |ui| {
+                if kit::key_chip(ui, "", "open servers", false) {
+                    *jump_to = Some(Section::SshHosts);
+                }
+            });
+        });
+
+        guide_divider(ui);
+
+        let ssh_cfg = format!("Host *\n    IdentityAgent {sock_display}");
+        snippet(ui, "ssh-cfg", "Any SSH host in ~/.ssh/config (e.g. GitHub)", &ssh_cfg, copied, copy_snippet);
+
+        let env_line = format!("export SSH_AUTH_SOCK=\"{sock_display}\"");
+        snippet(ui, "ssh-env", "Or in your shell profile (~/.zshrc, ~/.bashrc)", &env_line, copied, copy_snippet);
+
+        guide_divider(ui);
+
+        ui.row().fill_width().align(Align::Center).gap(8).show(|ui| {
+            ui.column().fill_width().gap(2).show(|ui| {
+                kit::text(ui, "Sign Git commits with a vault SSH key", TextRole::BodyStrong, Some(13.0), fg);
+                kit::wrap_text(ui, "Point Git at the key's .pub file in ~/.ssh/wardlight/ (written by Servers, or saved from SSH keys). Wardlight prompts you when git signs.", 12.5, muted);
+            });
+            ui.scope("ssh-go-keys", |ui| {
+                if kit::key_chip(ui, "", "open SSH keys", false) {
+                    *jump_to = Some(Section::SshKeys);
+                }
+            });
+        });
+        let git_cmd = "git config --global gpg.format ssh\ngit config --global user.signingkey ~/.ssh/wardlight/<key>.pub\ngit config --global commit.gpgsign true";
+        snippet(ui, "git-sign", "Git SSH signing commands", git_cmd, copied, copy_snippet);
+    });
+}
+
+fn import_guide(ui: &mut Ui, copied: Option<(&'static str, f64)>, copy_snippet: &mut Option<(&'static str, String)>) {
+    let muted = ui.color(Token::TextMuted);
+    guide_box(ui, |ui| {
+        step(ui, 1, "Export logins from your browser or password manager as CSV (Zen/Firefox: about:logins → ⋯ → Export passwords; Chrome/Brave/Safari) or Bitwarden JSON.");
+        step(ui, 2, "Drop the file onto Wardlight's window — or click Open Backups above — to review what's new or changed before anything is saved.");
+        step(ui, 3, "Or import from a terminal (quit Wardlight first). Works for password exports and SSH config files alike:");
+        let bin = if cfg!(target_os = "macos") {
+            "/Applications/Wardlight.app/Contents/MacOS/wardlight"
+        } else {
+            "wardlight"
+        };
+        let cmd = format!("{bin} import ~/Downloads/passwords.csv --delete-source");
+        snippet(ui, "cli-import", "Terminal import command", &cmd, copied, copy_snippet);
+        kit::wrap_text(ui, "--delete-source deletes the plain-text export once imported. Running the same file twice skips identical logins.", 12.5, muted);
+    });
 }
 
 pub fn do_browser(app: &mut App, b: Browser, what: BrowserDo) -> Result<(), String> {

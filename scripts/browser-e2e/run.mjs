@@ -110,9 +110,7 @@ try {
   const m = JSON.parse(readFileSync(manifest, "utf8"));
   assert.equal(m.path, realpathSync(exe));
   if (pictures) {
-    tell("show settings");
-    await new Promise((r) => setTimeout(r, 500));
-    tell("show settings at 1150");
+    tell("show settings:integrations");
     await snap("settings-waiting");
   }
   b = await browsers[which]({ dir, ext, xpi, host, sites, home });
@@ -246,9 +244,7 @@ try {
   });
 
   if (pictures) {
-    tell("show settings");
-    await new Promise((r) => setTimeout(r, 500));
-    tell("show settings at 1150");
+    tell("show settings:integrations");
     await snap("settings");
     tell("show passwords");
     await snap("login");
