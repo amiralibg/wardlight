@@ -106,7 +106,7 @@ try {
   tell(`set-up ${which}`);
   await until("setting up", () => existsSync(`${demo}/browser/version`));
   cpSync(`${demo}/browser/Wardlight extension`, ext, { recursive: true });
-  cpSync(`${demo}/browser/Wardlight for Zen.xpi`, xpi);
+  cpSync(`${demo}/browser/Wardlight.xpi`, xpi);
   const m = JSON.parse(readFileSync(manifest, "utf8"));
   assert.equal(m.path, realpathSync(exe));
   if (pictures) {

@@ -264,7 +264,7 @@ impl Browsers {
                 (c.token, c.version, c.greeted) = (token, version, true);
                 // Chrome and Ardia run it from a folder we just updated. Zen
                 // keeps its own copy, so Settings says to install it again.
-                if c.browser != Browser::Zen && c.version != setup::version() && self.reloaded.insert(c.pid) {
+                if !c.browser.is_firefox() && c.version != setup::version() && self.reloaded.insert(c.pid) {
                     c.line.tell(&Tell::Reload);
                     return Vec::new();
                 }

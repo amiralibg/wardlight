@@ -13,7 +13,7 @@ use lumen_gpui::lumen_core::math::Corners;
 use lumen_gpui::lumen_core::ui::Sense;
 use lumen_gpui::lumen_core::widgets::Toast;
 use lumen_gpui::lumen_core::{Align, Color, Ease, Key, Sides, TextRole, Token, Ui, vec2};
-use wardlight_browser::setup::Browser;
+use wardlight_browser::setup::{Browser, Family};
 use wardlight_ssh::launch::Terminal;
 use wardlight_vault::KdfParams;
 use zeroize::Zeroizing;
@@ -194,7 +194,13 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     let quick_error = app.quick_error.clone();
     let at_login = crate::desktop::login_item();
     let mut set_login: Option<bool> = None;
-    let browsers: Vec<BrowserRow> = Browser::ALL.into_iter().map(|b| BrowserRow::of(app, b)).collect();
+    let browsers: Vec<BrowserRow> = Browser::ALL
+        .into_iter()
+        .map(|b| BrowserRow::of(app, b))
+        .filter(|b| b.installed || b.set_up || b.link.is_some())
+        .collect();
+    let chromium_ext = app.paths.browsers.parent().map(|d| Browser::Chrome.extension(d)).filter(|p| p.exists());
+    let firefox_ext = app.paths.browsers.parent().map(|d| Browser::Zen.extension(d)).filter(|p| p.exists());
     let mut browser_do: Option<(Browser, BrowserDo)> = None;
 
     let s = &mut app.settings;
@@ -374,30 +380,53 @@ pub fn view(ui: &mut Ui, app: &mut App) {
                         section(
                             ui,
                             "browser extensions",
-                            Some("Fill logins and one-time codes on sign-in pages. The extension never holds your vault — one login crosses only when you click the lantern or press Return."),
+                            Some("Fill logins and one-time codes on sign-in pages. Choose from the browsers installed on this Mac — one login crosses only when you click the lantern or press Return."),
                         );
                         if cfg!(target_os = "macos") {
                             if let Some(e) = &browsers_error {
                                 kit::note(ui, "triangle-alert", capital_error(e), true);
                             }
-                            for b in &browsers {
-                                let key = browser_guide_key(b.browser);
-                                let auto_open = b.set_up && (b.link.is_none() || (b.old && b.browser == Browser::Zen));
-                                let open = guides.contains(key) || auto_open;
-                                let (act, want_toggle) = browser_row(ui, b, demo, open, auto_open);
-                                if let Some(d) = act {
-                                    browser_do = Some((b.browser, d));
+                            let chromium: Vec<&BrowserRow> = browsers.iter().filter(|b| b.browser.family() == Family::Chromium).collect();
+                            let firefox: Vec<&BrowserRow> = browsers.iter().filter(|b| b.browser.family() == Family::Firefox).collect();
+
+                            let chromium_auto = chromium.iter().any(|b| b.set_up && b.link.is_none());
+                            let chromium_open = guides.contains("chromium") || chromium_auto;
+                            if family_header(ui, "chromium", "Chromium-based", "Ardia, Chrome, Helium, Dia, Arc, Brave, Edge, Vivaldi", chromium_open, chromium_auto) {
+                                toggle_guide = Some("chromium");
+                            }
+                            if chromium.is_empty() {
+                                kit::kv_row(ui, "installed", |ui| label(ui, "No Chromium-based browser found", Some("Install Ardia, Chrome, Helium, Dia, Arc, Brave, Edge or Vivaldi.")), |_| {});
+                            } else {
+                                for b in &chromium {
+                                    if let Some(d) = browser_row(ui, b, demo) {
+                                        browser_do = Some((b.browser, d));
+                                    }
                                 }
-                                if want_toggle {
-                                    toggle_guide = Some(key);
+                            }
+                            if chromium_open {
+                                family_guide(ui, Family::Chromium, chromium_ext.as_deref(), copied, &mut copy_snippet);
+                            }
+
+                            let firefox_auto = firefox.iter().any(|b| b.set_up && (b.link.is_none() || b.old));
+                            let firefox_open = guides.contains("firefox") || firefox_auto;
+                            if family_header(ui, "firefox", "Firefox-based", "Zen, Firefox Developer Edition, Firefox Nightly", firefox_open, firefox_auto) {
+                                toggle_guide = Some("firefox");
+                            }
+                            if firefox.is_empty() {
+                                kit::kv_row(ui, "installed", |ui| label(ui, "No supported Firefox-based browser found", Some("Install Zen, Firefox Developer Edition or Firefox Nightly.")), |_| {});
+                            } else {
+                                for b in &firefox {
+                                    if let Some(d) = browser_row(ui, b, demo) {
+                                        browser_do = Some((b.browser, d));
+                                    }
                                 }
-                                if open {
-                                    browser_guide(ui, b, copied, &mut copy_snippet);
-                                }
+                            }
+                            if firefox_open {
+                                family_guide(ui, Family::Firefox, firefox_ext.as_deref(), copied, &mut copy_snippet);
                             }
                         } else {
                             kit::kv_row(ui, "browsers", |ui| {
-                                label(ui, "Ardia, Zen and Chrome", Some("Browser autofill is available on macOS for now."));
+                                label(ui, "Chromium-based and Firefox-based browsers", Some("Browser autofill is available on macOS for now."));
                             }, |_| {});
                         }
 
@@ -626,20 +655,24 @@ pub fn view(ui: &mut Ui, app: &mut App) {
     change_dialog(ui, app);
 }
 
-fn browser_guide_key(b: Browser) -> &'static str {
-    match b {
-        Browser::Ardia => "ardia",
-        Browser::Zen => "zen",
-        Browser::Chrome => "chrome",
-    }
-}
-
-fn browser_copy_key(b: Browser) -> &'static str {
-    match b {
-        Browser::Ardia => "ext-ardia",
-        Browser::Zen => "ext-zen",
-        Browser::Chrome => "ext-chrome",
-    }
+fn family_header(ui: &mut Ui, id: &'static str, title: &str, subtitle: &str, open: bool, auto_open: bool) -> bool {
+    let fg = ui.color(Token::Foreground);
+    let muted = ui.color(Token::TextMuted);
+    let mut toggle = false;
+    ui.row().fill_width().align(Align::Center).gap(12).pad(Sides { left: 0.0, right: 0.0, top: 14.0, bottom: 8.0 }).show(|ui| {
+        ui.column().fill_width().gap(2).show(|ui| {
+            kit::text(ui, title, TextRole::BodyStrong, Some(13.5), fg);
+            kit::wrap_text(ui, subtitle, 12.0, muted);
+        });
+        if !auto_open {
+            ui.scope(("family-guide", id), |ui| {
+                if kit::key_chip(ui, "", if open { "hide steps" } else { "how to add" }, false) {
+                    toggle = true;
+                }
+            });
+        }
+    });
+    toggle
 }
 
 struct BrowserRow {
@@ -650,7 +683,7 @@ struct BrowserRow {
     /// Connected, and whether it was allowed.
     link: Option<bool>,
     old: bool,
-    /// Folder (Ardia/Chrome) or `.xpi` file (Zen) once written.
+    /// Folder (Chromium-based) or `.xpi` file (Firefox-based) once written.
     ext_path: Option<PathBuf>,
 }
 
@@ -672,20 +705,15 @@ pub enum BrowserDo {
     Off,
 }
 
-fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool, guide_open: bool, auto_open: bool) -> (Option<BrowserDo>, bool) {
+fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool) -> Option<BrowserDo> {
     let name = b.browser.name();
     let mut act = None;
-    let mut toggle = false;
-    let (title, hint) = if !b.installed && !b.set_up {
-        ("Not installed".to_owned(), "Install the browser to connect Wardlight.")
-    } else {
-        match (b.set_up, b.link) {
-            (true, Some(true)) if b.old && b.browser == Browser::Zen => ("Connected, with an older extension".to_owned(), "Install the new .xpi file over the old one in about:addons."),
-            (true, Some(true)) => (String::new(), ""),
-            (true, Some(false)) => (format!("{name} is asking to fill logins"), "Allow it once so it can ask Wardlight for the site in front."),
-            (true, None) => ("Waiting for its extension".into(), "Follow the steps below to load the extension, then allow it."),
-            (false, _) => (format!("Fill logins in {name}"), if demo { "Off for the demo vault." } else { "Writes the helper and extension files on this Mac." }),
-        }
+    let (title, hint) = match (b.set_up, b.link) {
+        (true, Some(true)) if b.old && b.browser.is_firefox() => ("Connected, with an older extension".to_owned(), "Install the new Wardlight.xpi over the old one in about:addons."),
+        (true, Some(true)) => (String::new(), ""),
+        (true, Some(false)) => (format!("{name} is asking to fill logins"), "Allow it once so it can ask Wardlight for the site in front."),
+        (true, None) => ("Waiting for its extension".into(), "Follow the steps below to load the extension, then allow it."),
+        (false, _) => (format!("Fill logins in {name}"), if demo { "Off for the demo vault." } else { "Ready to set up." }),
     };
     kit::kv_row(ui, name, |ui| {
         if b.set_up && b.link == Some(true) && title.is_empty() {
@@ -698,68 +726,62 @@ fn browser_row(ui: &mut Ui, b: &BrowserRow, demo: bool, guide_open: bool, auto_o
             label(ui, &title, (!hint.is_empty()).then_some(hint));
         }
     }, |ui| {
-        ui.scope(name, |ui| {
-            if !b.installed && !b.set_up {
-                if kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
-                    toggle = true;
+        ui.scope(name, |ui| match (b.set_up, b.link) {
+            (false, _) if demo => {}
+            (false, _) => {
+                if kit::key_chip(ui, "", "set up", false) {
+                    act = Some(BrowserDo::SetUp);
                 }
-                return;
             }
-            match (b.set_up, b.link) {
-                (false, _) => {
-                    if !demo && kit::key_chip(ui, "", "set up", false) {
-                        act = Some(BrowserDo::SetUp);
-                    }
-                    if kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
-                        toggle = true;
-                    }
+            (true, link) => {
+                if link == Some(false) && kit::key_chip(ui, "", "allow…", true) {
+                    act = Some(BrowserDo::Allow);
                 }
-                (true, link) => {
-                    if link == Some(false) && kit::key_chip(ui, "", "allow…", true) {
-                        act = Some(BrowserDo::Allow);
-                    }
-                    if b.ext_path.is_some()
-                        && kit::key_chip(ui, "", if b.browser == Browser::Zen { "show file" } else { "show folder" }, link.is_none())
-                    {
-                        act = Some(BrowserDo::Show);
-                    }
-                    if !auto_open && kit::key_chip(ui, "", if guide_open { "hide steps" } else { "how to add" }, false) {
-                        toggle = true;
-                    }
-                    if kit::key_chip(ui, "", "turn off", false) {
-                        act = Some(BrowserDo::Off);
-                    }
+                if b.ext_path.is_some()
+                    && kit::key_chip(ui, "", if b.browser.is_firefox() { "show file" } else { "show folder" }, link.is_none())
+                {
+                    act = Some(BrowserDo::Show);
+                }
+                if kit::key_chip(ui, "", "turn off", false) {
+                    act = Some(BrowserDo::Off);
                 }
             }
         });
     });
-    (act, toggle)
+    act
 }
 
-fn browser_guide(ui: &mut Ui, b: &BrowserRow, copied: Option<(&'static str, f64)>, copy_snippet: &mut Option<(&'static str, String)>) {
+fn family_guide(
+    ui: &mut Ui,
+    family: Family,
+    ext_path: Option<&std::path::Path>,
+    copied: Option<(&'static str, f64)>,
+    copy_snippet: &mut Option<(&'static str, String)>,
+) {
+    let muted = ui.color(Token::TextMuted);
     guide_box(ui, |ui| {
-        match b.browser {
-            Browser::Ardia => {
-                step(ui, 1, "Click Set up above. Wardlight writes the browser helper and reveals the Wardlight extension folder.");
-                step(ui, 2, "In Ardia, open Settings › Profiles › Extensions, choose Load Unpacked Extension…, and select that folder. Repeat once for each Ardia profile you use.");
-                step(ui, 3, "Allow Ardia when Wardlight asks, then reload any sign-in pages that were already open.");
+        match family {
+            Family::Chromium => {
+                step(ui, 1, "Click Set up on your browser above. Wardlight writes the browser helper and reveals the Wardlight extension folder.");
+                step(ui, 2, "In Ardia: open Settings › Profiles › Extensions → Load Unpacked Extension…, and choose that folder (once per profile).");
+                step(ui, 3, "In Chrome, Helium, Dia, Arc, Brave, Edge or Vivaldi: open chrome://extensions, turn on Developer mode, click Load unpacked, and choose that folder.");
+                step(ui, 4, "Allow the browser when Wardlight asks, then reload any sign-in pages that were already open.");
             }
-            Browser::Zen => {
-                step(ui, 1, "In Zen, open about:config, search for xpinstall.signatures.required, and set it to false.");
-                step(ui, 2, "Click Set up above. Wardlight writes the browser helper and reveals Wardlight for Zen.xpi.");
-                step(ui, 3, "Open about:addons, press the gear icon → Install Add-on From File…, and pick that .xpi file.");
-                step(ui, 4, "Allow Zen when Wardlight asks, then reload any sign-in pages that were already open.");
-            }
-            Browser::Chrome => {
-                step(ui, 1, "Click Set up above. Wardlight writes the browser helper and reveals the Wardlight extension folder.");
-                step(ui, 2, "In Chrome, open chrome://extensions, turn on Developer mode, click Load unpacked, and select that folder.");
-                step(ui, 3, "Allow Chrome when Wardlight asks, then reload any sign-in pages that were already open.");
+            Family::Firefox => {
+                step(ui, 1, "Open about:config, search for xpinstall.signatures.required, and set it to false.");
+                step(ui, 2, "Click Set up on your browser above. Wardlight writes the browser helper and reveals Wardlight.xpi.");
+                step(ui, 3, "Open about:addons, press the gear icon → Install Add-on From File…, and pick Wardlight.xpi.");
+                step(ui, 4, "Allow the browser when Wardlight asks, then reload any sign-in pages that were already open.");
+                kit::wrap_text(ui, "Standard Firefox release requires Mozilla-signed add-ons, so Zen, Firefox Developer Edition and Nightly are supported.", 12.0, muted);
             }
         }
-        if let Some(ext) = &b.ext_path {
+        if let Some(ext) = ext_path {
             let shown = tilde(ext);
-            let title = if b.browser == Browser::Zen { "Extension file (press ⇧⌘G in the file picker to paste)" } else { "Extension folder (press ⇧⌘G in the file picker to paste)" };
-            snippet(ui, browser_copy_key(b.browser), title, &shown, copied, copy_snippet);
+            let (key, title) = match family {
+                Family::Chromium => ("ext-chromium", "Extension folder (press ⇧⌘G in the file picker to paste)"),
+                Family::Firefox => ("ext-firefox", "Extension file (press ⇧⌘G in the file picker to paste)"),
+            };
+            snippet(ui, key, title, &shown, copied, copy_snippet);
         }
     });
 }
@@ -858,7 +880,16 @@ pub fn do_browser(app: &mut App, b: Browser, what: BrowserDo) -> Result<(), Stri
             Ok(())
         }
         BrowserDo::Off => {
-            b.take_down(&home).map_err(|e| e.to_string())?;
+            let keep_shared_manifest = b.is_firefox()
+                && app.open().is_some_and(|o| {
+                    o.vault.browsers.iter().any(|x| {
+                        x.name != b.name()
+                            && Browser::ALL.into_iter().any(|other| other.is_firefox() && other.name() == x.name)
+                    })
+                });
+            if !keep_shared_manifest {
+                b.take_down(&home).map_err(|e| e.to_string())?;
+            }
             if let Some(o) = app.open_mut() {
                 o.vault.browsers.retain(|x| x.name != b.name());
                 app.persist();

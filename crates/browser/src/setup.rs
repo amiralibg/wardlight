@@ -32,24 +32,70 @@ pub fn version() -> &'static str {
 }
 
 const CHROMIUM_FOLDER: &str = "Wardlight extension";
-const GECKO_FILE: &str = "Wardlight for Zen.xpi";
+const GECKO_FILE: &str = "Wardlight.xpi";
+
+/// Which extension format a browser uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    Chromium,
+    Firefox,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Browser {
     Ardia,
     Chrome,
+    Helium,
+    Dia,
+    Arc,
+    Brave,
+    Edge,
+    Vivaldi,
     Zen,
+    FirefoxDev,
+    FirefoxNightly,
 }
 
 impl Browser {
-    pub const ALL: [Browser; 3] = [Browser::Ardia, Browser::Zen, Browser::Chrome];
+    pub const ALL: [Browser; 11] = [
+        Browser::Ardia,
+        Browser::Chrome,
+        Browser::Helium,
+        Browser::Dia,
+        Browser::Arc,
+        Browser::Brave,
+        Browser::Edge,
+        Browser::Vivaldi,
+        Browser::Zen,
+        Browser::FirefoxDev,
+        Browser::FirefoxNightly,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Browser::Ardia => "Ardia",
             Browser::Chrome => "Chrome",
+            Browser::Helium => "Helium",
+            Browser::Dia => "Dia",
+            Browser::Arc => "Arc",
+            Browser::Brave => "Brave",
+            Browser::Edge => "Edge",
+            Browser::Vivaldi => "Vivaldi",
             Browser::Zen => "Zen",
+            Browser::FirefoxDev => "Firefox Developer Edition",
+            Browser::FirefoxNightly => "Firefox Nightly",
         }
+    }
+
+    pub fn family(self) -> Family {
+        match self {
+            Browser::Zen | Browser::FirefoxDev | Browser::FirefoxNightly => Family::Firefox,
+            _ => Family::Chromium,
+        }
+    }
+
+    pub fn is_firefox(self) -> bool {
+        self.family() == Family::Firefox
     }
 
     /// The bundle id and the team that signs it.
@@ -57,19 +103,35 @@ impl Browser {
         match self {
             Browser::Ardia => ("com.ardia.browser", "U5L5T3NGVV"),
             Browser::Chrome => ("com.google.Chrome", "EQHXZ8M8AV"),
+            Browser::Helium => ("net.imput.helium", "S4Q33XPHB4"),
+            Browser::Dia => ("company.thebrowser.dia", "S6N382Y83G"),
+            Browser::Arc => ("company.thebrowser.Browser", "S6N382Y83G"),
+            Browser::Brave => ("com.brave.Browser", "KL8N8XSYF4"),
+            Browser::Edge => ("com.microsoft.edgemac", "UBF8T346G9"),
+            Browser::Vivaldi => ("com.vivaldi.Vivaldi", "4XF3XNRN5Y"),
             Browser::Zen => ("app.zen-browser.zen", "9V5K9TP787"),
+            Browser::FirefoxDev => ("org.mozilla.firefoxdeveloperedition", "43AQ936H96"),
+            Browser::FirefoxNightly => ("org.mozilla.nightly", "43AQ936H96"),
         }
     }
 
     fn is_gecko(self) -> bool {
-        self == Browser::Zen
+        self.is_firefox()
     }
 
     pub fn installed(self) -> bool {
         let app = match self {
             Browser::Ardia => "Ardia.app",
             Browser::Chrome => "Google Chrome.app",
+            Browser::Helium => "Helium.app",
+            Browser::Dia => "Dia.app",
+            Browser::Arc => "Arc.app",
+            Browser::Brave => "Brave Browser.app",
+            Browser::Edge => "Microsoft Edge.app",
+            Browser::Vivaldi => "Vivaldi.app",
             Browser::Zen => "Zen.app",
+            Browser::FirefoxDev => "Firefox Developer Edition.app",
+            Browser::FirefoxNightly => "Firefox Nightly.app",
         };
         let own = wardlight_ssh::config::home().map(|h| h.join("Applications").join(app));
         cfg!(target_os = "macos") && (Path::new("/Applications").join(app).exists() || own.is_some_and(|p| p.exists()))
@@ -80,7 +142,13 @@ impl Browser {
         home.join("Library/Application Support").join(match self {
             Browser::Ardia => "com.ardia.browser/Chromium/NativeMessagingHosts",
             Browser::Chrome => "Google/Chrome/NativeMessagingHosts",
-            Browser::Zen => "Mozilla/NativeMessagingHosts",
+            Browser::Helium => "net.imput.helium/NativeMessagingHosts",
+            Browser::Dia => "Dia/User Data/NativeMessagingHosts",
+            Browser::Arc => "Arc/User Data/NativeMessagingHosts",
+            Browser::Brave => "BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            Browser::Edge => "Microsoft Edge/NativeMessagingHosts",
+            Browser::Vivaldi => "Vivaldi/NativeMessagingHosts",
+            Browser::Zen | Browser::FirefoxDev | Browser::FirefoxNightly => "Mozilla/NativeMessagingHosts",
         })
     }
 

@@ -379,7 +379,7 @@ impl Shell {
                                 o.prefs.tab = tab;
                             }
                             if !guide_s.is_empty() {
-                                for g in ["ardia", "zen", "chrome", "ssh", "git", "import"] {
+                                for g in ["chromium", "firefox", "ssh", "import"] {
                                     if g == guide_s {
                                         o.prefs.guides.insert(g);
                                     }
