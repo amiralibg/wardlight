@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Wardlight v3</title><link rel="stylesheet" href="v3.css"><style>
+.scene{position:relative;height:214px;border-radius:16px;margin:24px 0 26px;overflow:hidden;background:#0c0e16;box-shadow:inset 0 0 0 1px var(--line)}
+.scene svg{position:absolute;inset:0}.nd{position:absolute;top:142px;transform:translateX(-50%);text-align:center;white-space:nowrap;line-height:1.4}.nd b{font-weight:600}.nd span{display:block;font-size:12.5px;color:var(--ink2)}
+.hop{position:absolute;top:58px;transform:translateX(-50%);font-size:12.5px;color:var(--ink2);white-space:nowrap}
+.cols{display:grid;grid-template-columns:1.35fr 1fr;gap:40px}.sec{display:flex;align-items:center;height:32px;margin-bottom:2px}.sec .ib{margin-left:auto}
+.days{display:flex;align-items:flex-end;gap:5px;height:44px;margin:10px 0 8px}.days i{flex:1;border-radius:3px;background:var(--line2);min-height:3px}.days i.n{background:var(--lit)}
+</style></head><body><div class="win">
+<nav class="side"><div class="lights"><i></i><i></i><i></i></div>
+<div class="find"><span data-i="search" data-s="15"></span><span>Search</span><span>⌘K</span></div>
+<div class="nav "><span data-i="user"></span>Logins<b>128</b></div><div class="nav on"><span data-i="server"></span>Servers<b>7</b></div><div class="nav"><span data-i="key"></span>SSH keys<b>5</b></div><div class="nav"><span data-i="health"></span>Health<b class="warn">3 to fix</b></div>
+<h6>Groups</h6><div class="nav f">Production<b>3</b></div><div class="nav f">Staging<b>2</b></div><div class="nav f">Home<b>2</b></div>
+<div class="lockbox"><span data-ring="27/38" data-core="1"></span><div><b>Unlocked</b>Locks in 9 min</div><span class="ib" data-i="gear"></span></div></nav>
+<section class="list"><div class="lh"><h2>Servers</h2><span class="ib" data-i="plus" data-s="19"></span></div>
+<div class="g">Connected</div>
+<div class="it on"><span class="dot lit"></span><div class="grow"><div class="t">prod-db</div><div class="s mono">postgres@10.20.0.31</div></div><div class="m lit num">42 min</div></div>
+<div class="g">Production</div>
+<div class="it"><span class="dot"></span><div class="grow"><div class="t">bastion</div><div class="s mono">sam@bastion.northwind.dev</div></div><div class="m num">24 ms</div></div>
+<div class="it"><span class="dot"></span><div class="grow"><div class="t">prod-api</div><div class="s mono">deploy@10.20.0.14</div></div><div class="m num">26 ms</div></div>
+<div class="g">Staging</div>
+<div class="it"><span class="dot"></span><div class="grow"><div class="t">staging-web</div><div class="s mono">deploy@staging.northwind.dev</div></div><div class="m num">31 ms</div></div>
+<div class="it"><span class="dot off"></span><div class="grow"><div class="t">staging-worker</div><div class="s mono">deploy@10.20.4.9</div></div><div class="m bad">No reply</div></div>
+<div class="g">Home</div>
+<div class="it"><span class="dot"></span><div class="grow"><div class="t">nas</div><div class="s mono">admin@192.168.1.20</div></div><div class="m num">2 ms</div></div>
+<div class="it"><span class="dot"></span><div class="grow"><div class="t">pi</div><div class="s mono">pi@192.168.1.31</div></div><div class="m num">4 ms</div></div>
+</section>
+<main class="pane"><div class="hd"><div><h1>prod-db</h1><div class="dim mono" style="margin-top:3px">postgres@10.20.0.31</div></div>
+<div class="acts"><span class="btn"><span data-i="files" data-s="16"></span>Files</span><span class="btn go">New session<kbd>↵</kbd></span><span class="ib bg" data-i="more"></span></div></div>
+<div class="scene"><svg width="812" height="214" viewBox="0 0 812 214"><defs><radialGradient id="a"><stop offset="0" stop-color="#ffb547" stop-opacity=".42"/><stop offset=".45" stop-color="#ffb547" stop-opacity=".12"/><stop offset="1" stop-color="#ffb547" stop-opacity="0"/></radialGradient><linearGradient id="p" x1="0" x2="1"><stop offset="0" stop-color="#ffb547" stop-opacity=".35"/><stop offset="1" stop-color="#ffb547"/></linearGradient></defs>
+<ellipse cx="682" cy="100" rx="190" ry="150" fill="url(#a)"/><ellipse cx="406" cy="100" rx="120" ry="96" fill="url(#a)" opacity=".55"/><ellipse cx="130" cy="100" rx="90" ry="72" fill="url(#a)" opacity=".3"/>
+<path d="M156 100H380M432 100H650" stroke="url(#p)" stroke-width="2"/><path d="M156 100.500H380M432 100.500H650" stroke="#ffd9a0" stroke-width="2.500" stroke-dasharray="1 17" stroke-linecap="round"/>
+<g fill="#0c0e16" stroke="#8d95ab" stroke-width="2"><rect x="113" y="86" width="34" height="23" rx="3.500"/><path d="M107 115h46" stroke-linecap="round"/></g>
+<g id="w" fill="#141722" stroke="#cdd5f5" stroke-width="2.200"><path d="M406 74c7 3.500 14 5 21 5.500V99c0 14-9 23-21 28-12-5-21-14-21-28V79.500c7-.5 14-2 21-5.500z"/><path d="M682 66c9 4.500 18 6.500 27 7V98c0 18-11.500 29.500-27 36-15.500-6.500-27-18-27-36V73c9-.5 18-2.500 27-7z" stroke="#ffcf8a"/></g>
+<g fill="#ffb547"><circle cx="406" cy="96" r="5"/><path d="M404 99h4l1.600 8h-7.200z"/><circle cx="682" cy="94" r="7"/><path d="M679 98h6l2.300 11h-10.600z"/></g></svg>
+<div class="hop num" style="left:268px">24 ms</div><div class="hop num" style="left:541px">2 ms</div>
+<div class="nd" style="left:130px"><b>This Mac</b><span>Wardlight agent</span></div><div class="nd" style="left:406px"><b>bastion</b><span class="mono">port 2222</span></div><div class="nd" style="left:682px"><b>prod-db</b><span>Key deploy-2026</span></div></div>
+<div class="cols"><div><div class="sec"><h3>Tunnels</h3><span class="ib" data-i="plus"></span></div>
+<div class="ln"><div class="grow"><div style="font-weight:550">Postgres</div><div class="dim mono" style="font-size:12.5px">localhost:5433 → 5432</div></div><span class="ib" data-i="copy"></span><span class="sw on"></span></div>
+<div class="ln" style="min-height:58px"><div class="grow"><div style="font-weight:550">Grafana</div><div class="dim mono" style="font-size:12.5px">localhost:3000 → 3000</div></div><span class="sw"></span></div>
+<div class="sec" style="margin-top:22px"><h3>Saved commands</h3><span class="ib" data-i="plus"></span></div>
+<div class="ln"><span class="grow mono">docker compose ps</span><span class="ib" data-i="play" data-s="15"></span></div><div class="ln"><span class="grow mono">journalctl -u postgresql -f</span><span class="ib" data-i="play" data-s="15"></span></div><div class="ln"><span class="grow mono">df -h /var/lib/postgresql</span><span class="ib" data-i="play" data-s="15"></span></div></div>
+<div><div class="sec"><h3>Sign-in</h3></div>
+<div class="ln"><span class="dim" data-i="finger" data-s="20"></span><div class="grow"><div style="font-weight:550">deploy-2026</div><div class="dim" style="font-size:12.5px">Touch ID once per session</div></div></div>
+<div class="ln" style="min-height:58px"><span class="dim" data-i="lock" data-s="19"></span><div class="grow"><div style="font-weight:550">sudo password</div><div class="dim" style="font-size:12.5px">From the login “prod-db root”</div></div><span class="ib" data-i="copy"></span></div>
+<div class="sec" style="margin-top:22px"><h3>Last 14 days</h3></div>
+<div class="days"><i style="height:18%"></i><i style="height:40%"></i><i></i><i></i><i style="height:62%"></i><i style="height:30%"></i><i style="height:22%"></i><i style="height:84%"></i><i style="height:12%"></i><i></i><i></i><i style="height:48%"></i><i style="height:35%"></i><i class="n" style="height:70%"></i></div>
+<div class="dim" style="font-size:13px">42 min today, 11 sessions in all</div></div></div>
+</main></div><script src="v3-brands.js"></script><script src="v3.js"></script></body></html>

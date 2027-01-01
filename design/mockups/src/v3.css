@@ -1,0 +1,37 @@
+/* Wardlight v3: "Lit". One rule: amber light means live (an open session, a running
+   code, the action Return will do). Everything else stays quiet ink. Mono is only
+   for text you would type. */
+@import url("https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&display=block");
+:root { --sans: -apple-system, "SF Pro Text", Inter, sans-serif; --disp: -apple-system, "SF Pro Display", Inter, sans-serif; --mono: "Geist Mono", ui-monospace, monospace;
+  --side: #10121a; --list: #141722; --pane: #181c28; --raise: #202534; --field: #11141d;
+  --ink: #eef0f6; --ink2: #a9b0c3; --ink3: #828aa0; --line: rgba(200,212,255,.09); --line2: rgba(200,212,255,.16); --hover: rgba(200,212,255,.06); --sel: rgba(200,212,255,.10);
+  --lit: #ffb547; --lit-ink: #2a1a02; --lit-soft: rgba(255,181,71,.13); --lit-text: #ffc46b; --up: #6fd39a; --bad: #ff8d7e; --link: #b4c0ff; }
+body.light { --side: #e7e9f0; --list: #f1f2f6; --pane: #fbfbfd; --raise: #fff; --field: #eef0f5; --ink: #171a24; --ink2: #4e5568; --ink3: #687086; --line: rgba(30,40,80,.10); --line2: rgba(30,40,80,.18); --hover: rgba(30,40,80,.05); --sel: rgba(30,40,80,.09);
+  --lit: #ffb547; --lit-ink: #2a1a02; --lit-soft: #fff1d9; --lit-text: #8f5200; --up: #1e7c4b; --bad: #b9382a; --link: #33429a; }
+* { box-sizing: border-box; margin: 0; } html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { font: 400 14px/1.45 var(--sans); color: var(--ink); background: var(--side); -webkit-font-smoothing: antialiased; }
+.mono { font-family: var(--mono); font-size: .93em; letter-spacing: -.01em; } .dim { color: var(--ink2); } .dim3 { color: var(--ink3); } .num { font-variant-numeric: tabular-nums; }
+svg { display: block; flex: none; } .row { display: flex; align-items: center; gap: 12px; } .grow { flex: 1; min-width: 0; }
+.win { display: grid; grid-template-columns: 216px 340px 1fr; height: 900px; }
+/* sidebar */
+.side { background: var(--side); padding: 18px 12px 14px; display: flex; flex-direction: column; }
+.lights { display: flex; gap: 8px; padding: 2px 8px 20px; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+.find { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: var(--ink2); margin-bottom: 14px; } .find span:last-child { margin-left: auto; color: var(--ink3); font-size: 12px; }
+.nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; color: var(--ink2); font-weight: 500; } .nav b { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--ink3); } .nav.on { background: var(--sel); color: var(--ink); } .nav svg { color: var(--ink3); } .nav.on svg { color: var(--ink); } .nav b.warn { color: var(--lit-text); font-weight: 600; }
+.side h6 { font: 600 12px var(--sans); color: var(--ink3); padding: 22px 10px 6px; } .side .f { height: 30px; font-weight: 400; }
+.lockbox { margin-top: auto; display: flex; align-items: center; gap: 11px; padding: 8px; font-size: 13px; color: var(--ink2); } .lockbox div { line-height: 1.35; } .lockbox b { display: block; color: var(--ink); font-weight: 500; } .lockbox .ib { margin-left: auto; }
+/* list */
+.list { background: var(--list); border-inline: 1px solid var(--line); padding: 16px 10px 0; overflow: hidden; }
+.lh { display: flex; align-items: center; height: 34px; padding: 0 8px 0 10px; margin-bottom: 8px; } .lh h2 { font: 700 20px var(--disp); letter-spacing: -.01em; } .lh .ib { margin-left: auto; }
+.g { font-size: 12.5px; font-weight: 600; color: var(--ink3); padding: 16px 10px 6px; display: flex; } .g span { margin-left: auto; font-weight: 400; }
+.it { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; min-height: 52px; } .it.on { background: var(--sel); } .it .t { font-weight: 550; line-height: 1.3; } .it .s { color: var(--ink2); font-size: 12.5px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .it .m { margin-left: auto; font-size: 12.5px; color: var(--ink3); white-space: nowrap; text-align: right; } .it .m.bad { color: var(--bad); } .it .m.lit { color: var(--lit-text); font-weight: 550; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); flex: none; margin: 0 4px; } .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--bad); } .dot.lit { background: var(--lit); box-shadow: 0 0 0 4px var(--lit-soft), 0 0 14px 2px rgba(255,181,71,.45); }
+.logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: #fff; font: 650 15px var(--disp); flex: none; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18); } .logo.xl { width: 60px; height: 60px; border-radius: 15px; } .logo.sm { width: 28px; height: 28px; border-radius: 7px; font-size: 13px; }
+/* controls */
+.btn { height: 36px; padding: 0 14px; border-radius: 10px; display: inline-flex; align-items: center; gap: 9px; font-weight: 550; background: var(--raise); box-shadow: 0 0 0 1px var(--line2); white-space: nowrap; } .btn kbd { font: 400 13px var(--sans); opacity: .62; } .btn.go { background: var(--lit); color: var(--lit-ink); box-shadow: 0 1px 0 rgba(255,255,255,.35) inset; font-weight: 620; }
+.ib { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--ink2); flex: none; } .ib.bg { background: var(--raise); box-shadow: 0 0 0 1px var(--line2); width: 36px; height: 36px; border-radius: 10px; }
+.sw { width: 38px; height: 23px; border-radius: 12px; background: var(--line2); position: relative; flex: none; } .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); } .sw.on { background: var(--lit); } .sw.on::after { left: 17px; }
+/* detail */
+.pane { background: var(--pane); padding: 28px 36px 0; overflow: hidden; } .pane h1 { font: 700 27px/1.2 var(--disp); letter-spacing: -.015em; }
+.pane h3 { font: 600 15px var(--sans); } .hd { display: flex; align-items: center; gap: 18px; } .hd .acts { margin-left: auto; display: flex; gap: 10px; }
+.ln { display: flex; align-items: center; gap: 14px; min-height: 52px; border-top: 1px solid var(--line); } .ln:first-of-type { border-top: 0; }
