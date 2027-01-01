@@ -18,7 +18,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   LUMEN_REPO: amiralibg/lumen
-  LUMEN_REF: 0b0f79e4b96898f9c614795bffbd99d3842a3096
+  LUMEN_REF: 1781e945198818b57e6cfcf5d71ff9d36944a650
 
 jobs:
   build:

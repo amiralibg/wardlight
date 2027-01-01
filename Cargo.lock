@@ -7730,7 +7730,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "arboard",
  "block2",
@@ -7767,7 +7767,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-brand"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "icns",
  "ico",
@@ -7776,7 +7776,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-browser"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "crc32fast",
  "libc",
@@ -7793,7 +7793,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-ssh"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "data-encoding",
  "hmac",
@@ -7810,7 +7810,7 @@ dependencies = [
 
 [[package]]
 name = "wardlight-vault"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "argon2",
  "chacha20poly1305",
